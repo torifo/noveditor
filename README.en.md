@@ -19,6 +19,8 @@ Rather than a general-purpose text editor, it is **focused on the act of writing
 Save, word-count, and search logic live in a shared **Kotlin Multiplatform** core; **Web/PWA** ships as the first release.
 It runs **entirely in the browser** and works offline — what you write stays on your device, and no text is sent to a server.
 
+**Open**: https://torifo.github.io/noveditor/
+
 <p align="center">
   <img src="./docs/screenshot.png" alt="noveditor (Web) screenshot" width="860">
 </p>

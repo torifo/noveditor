@@ -19,6 +19,8 @@
 保存・文字数・検索などのロジックを **Kotlin Multiplatform** の共有コアに集約し、**Web/PWA** を最初のリリースとして公開するモノレポ。
 **ブラウザだけで完結**し、オフラインでも執筆できる(書いたものは端末内に残り、本文をサーバへ送らない)。
 
+**開く**: https://torifo.github.io/noveditor/
+
 <p align="center">
   <img src="./docs/screenshot.png" alt="ノヴェディタ（Web）の画面" width="860">
 </p>
