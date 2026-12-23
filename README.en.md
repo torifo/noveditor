@@ -79,4 +79,7 @@ pnpm test                                                # Vitest
 > Out of scope for now: vertical writing / book PDF (planned via the author's OSS [tatemd](https://www.npmjs.com/package/tatemd) — not reimplemented here), auto-posting to novel sites (no official API — export stops at markup-converted copy).
 
 ## License
-[MIT](./LICENSE) © 2026 torifo
+
+© 2026 torifo. All rights reserved.
+
+No part of this project may be used, modified, or redistributed without permission. Versions published under the MIT License up to December 23, 2026 remain available under that license.

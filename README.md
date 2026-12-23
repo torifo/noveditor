@@ -79,4 +79,7 @@ pnpm test                                                # Vitest
 > 現在の対象外: 縦書き・書籍 PDF(自作 OSS [tatemd](https://www.npmjs.com/package/tatemd) 連携で将来提供／自前実装しない)、各小説投稿サイトへの自動投稿(公式 API なし・記法変換コピーまで)。
 
 ## ライセンス
-[MIT](./LICENSE) © 2026 torifo
+
+© 2026 torifo. All rights reserved.
+
+無断での利用・改変・再配布はできません。2026年12月23日までに MIT License で公開した版には、その版のライセンスがそのまま適用されます。
