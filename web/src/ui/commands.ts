@@ -1,6 +1,6 @@
 import type { AppState } from '../state/appState.svelte'
 import type { Settings } from '../state/settings.svelte'
-import { sc } from './shortcut'
+import { inApp, sc } from './shortcut'
 import { SAMPLE_NOVEL_ID } from '../state/sampleNovel'
 
 /**
@@ -55,14 +55,14 @@ export function buildCommands(ctx: CommandContext): Command[] {
     {
       id: 'new-episode',
       label: '話を追加',
-      hint: sc('N'),
+      hint: inApp ? sc('N') : undefined,
       keywords: 'new episode shinki wa add hanashi',
       run: () => app.createEpisode(),
     },
     {
       id: 'new-novel',
       label: '小説を追加',
-      hint: sc('N', 'shift'),
+      hint: inApp ? sc('N', 'shift') : undefined,
       keywords: 'new novel shinki shousetsu create',
       run: () => app.createNovel(),
     },

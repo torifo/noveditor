@@ -39,6 +39,10 @@ describe('export profiles — convert()', () => {
     expect(alpha.convert(s)).toBe(narou.convert(s))
   })
 
+  it('前書き・後書きの欄があるのは なろう だけ', () => {
+    expect(EXPORT_TARGETS.filter((t) => t.hasNoteFields)).toEqual([narou])
+  })
+
   it('全プロファイルが id/label/hint/convert を持つ', () => {
     for (const t of EXPORT_TARGETS) {
       expect(typeof t.id).toBe('string')

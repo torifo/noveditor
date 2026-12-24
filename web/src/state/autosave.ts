@@ -2,31 +2,27 @@
  * Trailing-edge debounce helper used for autosave.
  *
  * `schedule()` (re)starts the timer; the callback fires once the caller stops editing for
- * `delayMs`. `flush()` runs a pending callback immediately (used before switching/deleting so the
- * current buffer is persisted first). `cancel()` drops a pending callback.
+ * `delayMs` — or `maxWaitMs` after the first unsaved edit when they never stop, so a long unbroken
+ * stretch of writing is still saved. `cancel()` drops a pending callback.
  */
 export class Debouncer {
   private timer: ReturnType<typeof setTimeout> | null = null
+  private firstAt = 0
 
   constructor(
     private readonly delayMs: number,
+    private readonly maxWaitMs: number,
     private readonly fn: () => void,
   ) {}
 
   schedule(): void {
-    this.cancel()
+    if (this.timer === null) this.firstAt = Date.now()
+    else clearTimeout(this.timer)
+    const wait = Math.min(this.delayMs, this.firstAt + this.maxWaitMs - Date.now())
     this.timer = setTimeout(() => {
       this.timer = null
       this.fn()
-    }, this.delayMs)
-  }
-
-  /** Run a pending callback now (no-op if nothing scheduled). */
-  flush(): void {
-    if (this.timer !== null) {
-      this.cancel()
-      this.fn()
-    }
+    }, wait)
   }
 
   cancel(): void {
@@ -34,9 +30,5 @@ export class Debouncer {
       clearTimeout(this.timer)
       this.timer = null
     }
-  }
-
-  get pending(): boolean {
-    return this.timer !== null
   }
 }

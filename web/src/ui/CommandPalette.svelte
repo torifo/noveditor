@@ -3,6 +3,7 @@
   import type { Settings } from '../state/settings.svelte'
   import type { EpisodeSearchHit } from '../repository/NovelRepository'
   import { buildCommands, filterCommands, type Command } from './commands'
+  import Dialog from './Dialog.svelte'
 
   let {
     app,
@@ -23,7 +24,6 @@
   let query = $state('')
   let hits = $state<EpisodeSearchHit[]>([])
   let activeIndex = $state(0)
-  let inputEl = $state<HTMLInputElement>()
 
   // Commands re-filter synchronously as you type (and re-read enabled()).
   // ctx is built inside the derived closure so it reads the live props.
@@ -69,17 +69,13 @@
     if (activeIndex > items.length - 1) activeIndex = Math.max(0, items.length - 1)
   })
 
-  $effect(() => {
-    inputEl?.focus()
-  })
-
   function displayTitle(t: string, fallback = '（無題）'): string {
     return t.trim().length > 0 ? t : fallback
   }
 
-  async function runItem(item: Item | undefined): Promise<void> {
+  async function runItem(item: Item | undefined, close: () => void): Promise<void> {
     if (!item) return
-    onClose()
+    close()
     if (item.kind === 'command') {
       await item.command.run()
     } else {
@@ -87,59 +83,65 @@
     }
   }
 
-  function onInputKeydown(e: KeyboardEvent): void {
-    if (e.key === 'Escape') {
+  function onInputKeydown(e: KeyboardEvent, close: () => void): void {
+    // Enter / arrows belong to the Japanese conversion while one is in progress (229: Safari).
+    if (e.isComposing || e.keyCode === 229) return
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault()
-      e.stopPropagation()
-      onClose()
-    } else if (e.key === 'ArrowDown') {
-      e.preventDefault()
-      activeIndex = Math.min(activeIndex + 1, items.length - 1)
-    } else if (e.key === 'ArrowUp') {
-      e.preventDefault()
-      activeIndex = Math.max(activeIndex - 1, 0)
+      const next = activeIndex + (e.key === 'ArrowDown' ? 1 : -1)
+      activeIndex = Math.min(Math.max(next, 0), items.length - 1)
+      document.getElementById(`cp-item-${activeIndex}`)?.scrollIntoView({ block: 'nearest' })
     } else if (e.key === 'Enter') {
       e.preventDefault()
-      void runItem(items[activeIndex])
+      void runItem(items[activeIndex], close)
     }
-  }
-
-  function onBackdropPointerdown(e: PointerEvent): void {
-    if (e.target === e.currentTarget) onClose()
   }
 
   const commandCount = $derived(commands.length)
 </script>
 
-<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-<div class="backdrop" onpointerdown={onBackdropPointerdown}>
-  <div class="palette" role="dialog" aria-modal="true" aria-label="コマンドパレット">
-    <input
-      bind:this={inputEl}
-      bind:value={query}
-      class="query"
-      type="text"
-      placeholder="コマンドを実行／本文・タイトルを検索…"
-      aria-label="コマンド・検索"
-      role="combobox"
-      aria-expanded="true"
-      aria-controls="cp-results"
-      aria-activedescendant={items.length > 0 ? `cp-item-${activeIndex}` : undefined}
-      onkeydown={onInputKeydown}
-      autocomplete="off"
-      spellcheck="false"
-    />
+<Dialog
+  title="検索と操作"
+  head={false}
+  top
+  openedBy={(e) => (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k'}
+  {onClose}
+>
+  {#snippet children(close)}
+    <div class="search">
+      <input
+        bind:value={query}
+        class="query"
+        type="text"
+        placeholder="本文・題名・操作をさがす"
+        aria-label="本文・題名・操作をさがす"
+        role="combobox"
+        aria-expanded="true"
+        aria-controls="cp-results"
+        aria-activedescendant={items.length > 0 ? `cp-item-${activeIndex}` : undefined}
+        onkeydown={(e) => onInputKeydown(e, close)}
+        autocomplete="off"
+        spellcheck="false"
+      />
+      <button type="button" class="icon-btn bare" aria-label="検索と操作を閉じる" onclick={close}>
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+          <path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+        </svg>
+      </button>
+    </div>
 
     <div class="results" id="cp-results" role="listbox">
       {#if items.length === 0}
-        <p class="empty">見つかりませんでした</p>
+        <p class="empty">
+          <span class="ph">見つかりませんでした。</span><span class="ph">別の言葉でお試しください。</span>
+        </p>
       {/if}
 
       {#if commandCount > 0}
-        <p class="group-label">コマンド</p>
+        <p class="group-label">操作</p>
         {#each commands as command, i (command.id)}
-          <!-- svelte-ignore a11y_no_static_element_interactions -->
-          <div
+          <button
+            type="button"
             class="row"
             id={`cp-item-${i}`}
             class:active={activeIndex === i}
@@ -147,20 +149,20 @@
             aria-selected={activeIndex === i}
             tabindex="-1"
             onpointerenter={() => (activeIndex = i)}
-            onclick={() => void runItem({ kind: 'command', command })}
+            onclick={() => void runItem({ kind: 'command', command }, close)}
           >
             <span class="row-label">{command.label}</span>
-            {#if command.hint}<kbd class="hint">{command.hint}</kbd>{/if}
-          </div>
+            {#if command.hint}<kbd class="hint for-keys">{command.hint}</kbd>{/if}
+          </button>
         {/each}
       {/if}
 
       {#if hits.length > 0}
-        <p class="group-label">検索結果</p>
+        <p class="group-label">見つかった話</p>
         {#each hits as hit, i (hit.episodeId)}
           {@const idx = commandCount + i}
-          <!-- svelte-ignore a11y_no_static_element_interactions -->
-          <div
+          <button
+            type="button"
             class="row hit"
             id={`cp-item-${idx}`}
             class:active={activeIndex === idx}
@@ -168,52 +170,40 @@
             aria-selected={activeIndex === idx}
             tabindex="-1"
             onpointerenter={() => (activeIndex = idx)}
-            onclick={() => void runItem({ kind: 'hit', hit })}
+            onclick={() => void runItem({ kind: 'hit', hit }, close)}
           >
             <span class="hit-main">
               <span class="hit-title">{displayTitle(hit.episodeTitle)}</span>
               <span class="hit-novel">{displayTitle(hit.novelTitle, '（無題の小説）')}</span>
             </span>
             {#if hit.snippet}<span class="hit-snippet">{hit.snippet}</span>{/if}
-          </div>
+          </button>
         {/each}
       {/if}
     </div>
-  </div>
-</div>
+  {/snippet}
+</Dialog>
 
 <style>
-  .backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: 60;
-    background: rgba(35, 32, 43, 0.28);
+  .search {
+    position: sticky;
+    top: 0;
+    z-index: 1;
     display: flex;
-    justify-content: center;
-    align-items: flex-start;
-    padding: 12vh var(--space-4) var(--space-4);
-    animation: nv-fade-up 0.16s ease both;
-  }
-
-  .palette {
-    width: 100%;
-    max-width: 36rem;
-    max-height: 70vh;
-    display: flex;
-    flex-direction: column;
+    align-items: center;
+    padding-right: var(--space-2);
+    border-bottom: 2px solid var(--line);
     background: var(--surface);
-    border: 1px solid var(--line-strong);
-    border-radius: var(--radius-lg);
-    box-shadow: var(--shadow-lg);
-    overflow: hidden;
   }
-
+  .search:focus-within {
+    border-bottom-color: var(--accent);
+  }
   .query {
-    flex-shrink: 0;
+    flex: 1;
+    min-width: 0;
     border: none;
-    border-bottom: 1px solid var(--line);
-    background: transparent;
-    padding: var(--space-4) var(--space-5);
+    background: none;
+    padding: var(--space-4) 0 var(--space-4) var(--space-5);
     font-size: 1.05rem;
     color: var(--ink);
     outline: none;
@@ -223,16 +213,13 @@
   }
 
   .results {
-    overflow-y: auto;
     padding: var(--space-2);
   }
 
   .group-label {
     margin: var(--space-2) var(--space-3) var(--space-1);
-    font-size: 0.7rem;
-    letter-spacing: 0.06em;
+    font-size: 0.8rem;
     color: var(--ink-muted);
-    text-transform: uppercase;
   }
 
   .empty {
@@ -246,16 +233,28 @@
     display: flex;
     align-items: center;
     gap: var(--space-3);
+    width: 100%;
+    scroll-margin: 4.5rem 0 var(--space-2); /* clear of the sticky search field */
     padding: var(--space-2) var(--space-3);
-    border-radius: var(--radius-sm);
-    cursor: pointer;
+    border: 0;
+    background: none;
     color: var(--ink);
+    text-align: left;
   }
   .row.active {
     background: var(--accent-wash);
     color: var(--accent-strong);
   }
 
+  .row-label,
+  .hit-title {
+    font-size: 1rem;
+  }
+  .row-label,
+  .hit-main,
+  .hit-snippet {
+    font-weight: 400;
+  }
   .row-label {
     flex: 1;
     min-width: 0;
@@ -267,8 +266,8 @@
   .hint {
     flex-shrink: 0;
     font-family: var(--font-sans);
-    font-size: 0.72rem;
-    color: var(--ink-muted);
+    font-size: 0.8rem;
+    color: var(--ink-soft);
     background: var(--surface-sunken);
     border: 1px solid var(--line);
     border-radius: var(--radius-sm);
@@ -303,7 +302,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: 0.78rem;
+    font-size: 0.8rem;
     color: var(--ink-muted);
   }
   .hit-snippet {

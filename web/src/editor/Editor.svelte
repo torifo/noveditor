@@ -26,6 +26,28 @@
 
   // 編集 ⇄ プレビュー (ruby) view mode — editor-local, resets to edit on reload.
   let mode = $state<'edit' | 'preview'>('edit')
+  let leafEl = $state<HTMLSpanElement | null>(null)
+
+  // The marker turns over to the other side like a page (after "Leaf Tabs", UI Moments, MIT).
+  function setMode(next: 'edit' | 'preview'): void {
+    if (next === mode) return
+    persistPos() // the field is about to go away; the caret comes back with it
+    mode = next
+    if (prefersReducedMotion()) return
+    const side = next === 'preview' ? -1 : 1
+    leafEl?.animate(
+      [
+        { transform: `translateX(${side * 100}%) rotateY(0deg)`, filter: 'brightness(1)' },
+        {
+          transform: `translateX(${side * 50}%) translateZ(14px) rotateY(${side * 90}deg) scaleY(1.08)`,
+          filter: 'brightness(0.86)',
+          offset: 0.5,
+        },
+        { transform: `translateX(0) rotateY(${side * 180}deg)`, filter: 'brightness(1)' },
+      ],
+      { duration: 340, easing: 'cubic-bezier(.45,.05,.25,1)' },
+    )
+  }
 
   // 原稿用紙換算: 400字詰め。空行は特別扱いしない（MVP）。
   const pageCount = $derived(Math.ceil(stats.charCount / 400))
@@ -78,20 +100,21 @@
   })
 
   // ---- Per-話(episode) caret/scroll position memory ----
-  // Restore on open/switch. New episodes have no saved position, so they naturally start at
-  // top (never fighting the focus-on-new behavior). rAF runs after the focus microtask, so the
-  // restored caret/scroll is the final word.
+  // Restore on open/switch, and when the field is mounted again after プレビュー. New episodes have
+  // no saved position, so they naturally start at top (never fighting the focus-on-new behavior).
+  // rAF runs after the focus microtask, so the restored caret/scroll is the final word.
   let restoredId: string | null = null
+  let restoredEl: HTMLTextAreaElement | null = null
   $effect(() => {
     const id = app.currentEpisodeId
-    if (id === restoredId) return
+    const el = bodyEl
+    if (id === restoredId && el === restoredEl) return
     restoredId = id
-    if (id === null) return
+    restoredEl = el
+    if (id === null || el === null) return
     const pos = loadPos(id)
     if (!pos) return
-    const el = bodyEl
     requestAnimationFrame(() => {
-      if (!el) return
       try {
         el.setSelectionRange(pos.selStart, pos.selEnd)
       } catch {
@@ -145,31 +168,23 @@
     }
   })
 
-  // Empty-state CTA: shown only while no novels exist and the writer hasn't started.
-  let started = $state(false)
-  // Plain (non-reactive) tracker so we can detect a >0 -> 0 transition without an effect loop.
-  let prevCount = 0
-  $effect(() => {
-    const count = app.novels.length
-    if (count === 0 && prevCount > 0) started = false
-    prevCount = count
-  })
-  // The built-in guide is always present, so "empty" means the user has no novels of their own
-  // and nothing is open — then show the CTA (the guide still sits in the list, openable).
-  const showEmpty = $derived(!app.hasEpisode && app.userNovels.length === 0 && !started)
+  // With no 話 open there is nowhere to save to, so the writing fields are not offered at all —
+  // only the way to start (the built-in guide still sits in the list, openable).
+  const firstTime = $derived(app.userNovels.length === 0)
 
   // Breadcrumb: 小説名 › 話タイトル — the current location.
   const novelLabel = $derived(app.novelTitle.trim().length > 0 ? app.novelTitle : '（無題の小説）')
   const episodeLabel = $derived(app.title.trim().length > 0 ? app.title : '（無題）')
 
-  function beginFirstDraft() {
-    started = true
-    // First novel: create it (with its first 話) and drop the writer into the title.
-    void app.createNovel()
-  }
-
   function onEdited() {
     app.markEdited()
+  }
+
+  // Enter in the title moves on to the text (but not the Enter that confirms a conversion).
+  function onTitleKeydown(e: KeyboardEvent) {
+    if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229) return
+    e.preventDefault()
+    bodyEl?.focus()
   }
 
   // Reveal a collapsed note and drop the caret into it (queueMicrotask lets the textarea mount).
@@ -227,35 +242,40 @@
 </script>
 
 <section class="editor">
-  {#if showEmpty}
+  {#if app.errorMessage}
+    <p class="error" role="alert">{app.errorMessage}</p>
+  {/if}
+
+  {#if !app.hasEpisode}
     <div class="empty-state nv-enter">
-      <div class="mark" aria-hidden="true">N</div>
-      <h2>最初の小説を始めましょう</h2>
-      <p>思いついた一行から、すぐに書き始められます。一話完結でも、連載でも。</p>
-      <button class="cta" onclick={beginFirstDraft}>最初の小説を始める</button>
-      <p class="empty-hint">右上の <kbd>?</kbd> から、いつでも使い方を確認できます。</p>
+      <img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" width="48" height="48" />
+      {#if firstTime}
+        <h2><span class="ph">最初の小説を</span><span class="ph">始めましょう</span></h2>
+        <p>
+          <span class="ph">思いついた一行から、</span><span class="ph">すぐに書き始められます。</span><br />
+          <span class="ph">一話完結でも、</span><span class="ph">連載でも。</span>
+        </p>
+        <button class="btn main" onclick={() => app.createNovel()}>最初の小説を始める</button>
+        <p class="empty-hint">
+          <span class="ph">右上の <kbd>?</kbd> から、</span><span class="ph">いつでも使い方を</span><span class="ph">確認できます。</span>
+        </p>
+      {:else}
+        <h2><span class="ph">この小説には、</span><span class="ph">まだ話がありません</span></h2>
+        <button class="btn main" onclick={() => app.createEpisode()}>話を追加する</button>
+      {/if}
     </div>
   {:else}
     {#if !settings.focusMode}
       <div class="toolbar">
-        {#if app.hasEpisode}
-          <nav class="breadcrumb" aria-label="現在地">
-            <span class="crumb novel" title={novelLabel}>{novelLabel}</span>
-            <span class="sep" aria-hidden="true">›</span>
-            <span class="crumb episode" title={episodeLabel}>{episodeLabel}</span>
-          </nav>
-        {/if}
-        <div class="mode-toggle" role="group" aria-label="表示モード">
-          <button
-            class:active={mode === 'edit'}
-            aria-pressed={mode === 'edit'}
-            onclick={() => (mode = 'edit')}>編集</button
-          >
-          <button
-            class:active={mode === 'preview'}
-            aria-pressed={mode === 'preview'}
-            onclick={() => (mode = 'preview')}>プレビュー</button
-          >
+        <nav class="breadcrumb" aria-label="現在地">
+          <span class="crumb novel" title={novelLabel}>{novelLabel}</span>
+          <span class="sep" aria-hidden="true">›</span>
+          <span class="crumb episode" title={episodeLabel}>{episodeLabel}</span>
+        </nav>
+        <div class="seg mode" role="group" aria-label="表示の切り替え">
+          <span class="leaf" class:right={mode === 'preview'} bind:this={leafEl} aria-hidden="true"></span>
+          <button aria-pressed={mode === 'edit'} onclick={() => setMode('edit')}>編集</button>
+          <button aria-pressed={mode === 'preview'} onclick={() => setMode('preview')}>プレビュー</button>
         </div>
       </div>
     {/if}
@@ -276,34 +296,30 @@
           type="text"
           placeholder="話タイトル"
           aria-label="話タイトル"
+          enterkeyhint="next"
           bind:this={titleEl}
           bind:value={app.title}
           oninput={onEdited}
+          onkeydown={onTitleKeydown}
           oncompositionstart={onCompositionStart}
           oncompositionend={onCompositionEnd}
         />
 
-        {#if app.hasEpisode}
-          {#if app.foreNote.length > 0 || showFore}
-            <div class="note note-fore">
-              <span class="note-caption">お知らせ</span>
-              <textarea
-                class="note-area"
-                aria-label="お知らせ（前書き）"
-                placeholder="この話の冒頭に表示（お知らせ・前書き）"
-                bind:this={foreEl}
-                bind:value={app.foreNote}
-                oninput={() => app.markEdited()}
-                onblur={collapseForeIfEmpty}
-              ></textarea>
-            </div>
-          {:else}
-            <button class="note-add note-add-fore" type="button" onclick={openFore}>＋ お知らせ</button>
-          {/if}
-        {/if}
-
-        {#if app.errorMessage}
-          <p class="error" role="alert">{app.errorMessage}</p>
+        {#if app.foreNote.length > 0 || showFore}
+          <div class="note">
+            <span class="note-caption">お知らせ</span>
+            <textarea
+              class="note-area"
+              aria-label="お知らせ（前書き）"
+              placeholder="この話の冒頭に表示（お知らせ・前書き）"
+              bind:this={foreEl}
+              bind:value={app.foreNote}
+              oninput={() => app.markEdited()}
+              onblur={collapseForeIfEmpty}
+            ></textarea>
+          </div>
+        {:else}
+          <button class="note-add" type="button" onclick={openFore}>＋ お知らせ</button>
         {/if}
 
         <textarea
@@ -319,55 +335,54 @@
           oncompositionend={onCompositionEnd}
         ></textarea>
 
-        {#if app.hasEpisode}
-          {#if app.afterNote.length > 0 || showAfter}
-            <div class="note note-after">
-              <span class="note-caption">あとがき</span>
-              <textarea
-                class="note-area"
-                aria-label="あとがき（後書き）"
-                placeholder="この話の末尾に表示（あとがき）"
-                bind:this={afterEl}
-                bind:value={app.afterNote}
-                oninput={() => app.markEdited()}
-                onblur={collapseAfterIfEmpty}
-              ></textarea>
-            </div>
-          {:else}
-            <button class="note-add" type="button" onclick={openAfter}>＋ あとがき</button>
-          {/if}
+        {#if app.afterNote.length > 0 || showAfter}
+          <div class="note">
+            <span class="note-caption">あとがき</span>
+            <textarea
+              class="note-area"
+              aria-label="あとがき（後書き）"
+              placeholder="この話の末尾に表示（あとがき）"
+              bind:this={afterEl}
+              bind:value={app.afterNote}
+              oninput={() => app.markEdited()}
+              onblur={collapseAfterIfEmpty}
+            ></textarea>
+          </div>
+        {:else}
+          <button class="note-add" type="button" onclick={openAfter}>＋ あとがき</button>
         {/if}
       </div>
     {/if}
-  {/if}
 
-  {#if !settings.focusMode}
-    <footer class="statusbar">
-      <div class="counts">
-        <span class="count-main">
-          <strong>{stats.charCount.toLocaleString()}</strong><span class="unit">文字</span>
-        </span>
-        <span class="count-sub pages" title="原稿用紙換算（400字詰め）">{pageCount.toLocaleString()}枚</span>
-        <button
-          class="count-session"
-          onclick={resetSession}
-          aria-label={`このセッションで書いた文字数 ${sessionLabel} — クリックでリセット`}
-          title="このセッションで書いた文字数 — クリックでリセット"
-        >
-          {sessionLabel}
-        </button>
-        <span class="count-sub hide-narrow">空白を除いて {stats.charCountNoWhitespace.toLocaleString()}文字</span>
-        <span class="count-sub hide-narrow">{stats.lineCount.toLocaleString()}行</span>
-      </div>
+    {#if !settings.focusMode}
+      <footer class="statusbar">
+        <div class="counts">
+          <p class="total">
+            <span class="count-main"><strong>{stats.charCount.toLocaleString()}</strong>文字</span>
+            <span class="count-sub" title="400字詰めの原稿用紙に換算した枚数">原稿用紙{pageCount.toLocaleString()}枚</span>
+          </p>
+          <button
+            class="count-session"
+            onclick={resetSession}
+            aria-label={`開いてから書いた文字数 ${sessionLabel}（押すと0に戻ります）`}
+            title="開いてから書いた文字数（押すと0に戻ります）"
+          >
+            <span><span class="hide-narrow">今回 </span>{sessionLabel}</span>
+          </button>
+          <span class="count-sub hide-narrow">空白を除いて {stats.charCountNoWhitespace.toLocaleString()}文字</span>
+          <span class="count-sub hide-narrow">{stats.lineCount.toLocaleString()}行</span>
+        </div>
 
-      <div class="save-area">
-        <span class="save-status" data-status={app.saveStatus} aria-live="polite">
-          <span class="dot" aria-hidden="true"></span>
-          <span class="save-label">{statusLabel[app.saveStatus]}</span>
-        </span>
-        <button class="save" onclick={() => app.saveNow()} title={`保存 (${sc('S')})`}>保存</button>
-      </div>
-    </footer>
+        <div class="save-area">
+          <span class="save-status" data-status={app.saveStatus}>
+            <!-- Each save pops the dot once: the answer to pressing 保存 when all was saved already. -->
+            {#key app.lastSavedAt}<span class="dot" aria-hidden="true"></span>{/key}
+            <span class="save-label">{statusLabel[app.saveStatus]}</span>
+          </span>
+          <button class="btn save" onclick={() => app.saveNow()} title={`保存 (${sc('S')})`}>保存</button>
+        </div>
+      </footer>
+    {/if}
   {/if}
 </section>
 
@@ -380,7 +395,21 @@
     min-height: 0;
   }
 
-  /* ---- Top toolbar: 編集 ⇄ プレビュー toggle ---- */
+  /* ---- Failure notice: above the text in every view, until a save succeeds ---- */
+  .error {
+    margin: var(--space-3) auto 0;
+    width: calc(100% - var(--space-4) * 2);
+    max-width: var(--reading-measure);
+    padding: var(--space-3) var(--space-4);
+    border: 1px solid var(--danger);
+    border-radius: var(--radius-md);
+    background: var(--surface);
+    color: var(--danger);
+    font-size: 0.95rem;
+    line-height: 1.7;
+  }
+
+  /* ---- Top toolbar: where you are + 編集 ⇄ プレビュー ---- */
   .toolbar {
     display: flex;
     align-items: center;
@@ -389,24 +418,27 @@
     width: 100%;
     max-width: calc(var(--reading-measure) + var(--space-6) * 2);
     margin: 0 auto;
-    padding: var(--space-3) var(--space-6) 0;
+    padding: var(--space-2) var(--space-6) 0;
     box-sizing: border-box;
+    background-color: var(--paper);
+    background-image: var(--paper-grain, none);
+    background-size: var(--paper-grain-size, auto);
   }
 
   /* ---- Breadcrumb: 小説名 › 話タイトル (current location) ---- */
   .breadcrumb {
-    display: inline-flex;
+    display: flex;
     align-items: baseline;
     gap: var(--space-2);
     min-width: 0;
-    font-size: 0.82rem;
+    font-size: 0.875rem;
     color: var(--ink-muted);
   }
   .breadcrumb .crumb {
+    min-width: 0;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    max-width: 14ch;
   }
   .breadcrumb .crumb.novel {
     color: var(--ink-soft);
@@ -414,39 +446,27 @@
   .breadcrumb .crumb.episode {
     color: var(--accent-strong);
     font-weight: 500;
-    max-width: 18ch;
   }
   .breadcrumb .sep {
-    color: var(--ink-muted);
     flex-shrink: 0;
   }
-  .mode-toggle {
-    display: inline-flex;
-    gap: 0.2rem;
-    padding: 0.2rem;
-    background: var(--surface-sunken);
-    border-radius: var(--radius-pill);
+
+  /* One marker that turns over, instead of one per button. */
+  .mode {
+    flex-shrink: 0;
+    perspective: 260px;
   }
-  .mode-toggle button {
-    padding: var(--space-1) var(--space-4);
-    border: none;
-    border-radius: var(--radius-pill);
-    background: transparent;
-    color: var(--ink-muted);
-    font-size: 0.8rem;
-    font-weight: 500;
-    white-space: nowrap; /* 「プレビュー」を一行で保つ（狭幅で縦に割れない） */
-    transition:
-      background 0.16s ease,
-      color 0.16s ease;
+  .mode button::before {
+    display: none;
   }
-  .mode-toggle button:hover {
-    color: var(--ink);
+  .leaf {
+    left: 3px;
+    right: auto;
+    width: calc(50% - 3px);
+    border-radius: var(--radius-sm);
   }
-  .mode-toggle button.active {
-    background: var(--surface);
-    color: var(--accent-strong);
-    box-shadow: var(--shadow-sm);
+  .leaf.right {
+    translate: 100% 0;
   }
 
   /* ---- Writing surface: a centered "paper" page ---- */
@@ -458,7 +478,7 @@
     width: 100%;
     max-width: calc(var(--reading-measure) + var(--space-6) * 2);
     margin: 0 auto;
-    padding: var(--space-6) var(--space-6) var(--space-4);
+    padding: var(--space-4) var(--space-6) var(--space-2);
     box-sizing: border-box;
   }
 
@@ -467,13 +487,13 @@
     border: none;
     background: transparent;
     padding: var(--space-2) 0;
-    margin-bottom: var(--space-4);
     font-family: var(--font-body);
-    font-size: 1.7rem;
+    font-size: clamp(1.4rem, 3vw + 0.8rem, 1.7rem);
     font-weight: 500;
     line-height: 1.4;
     color: var(--ink);
-    border-bottom: 1px solid transparent;
+    border-bottom: 2px solid transparent;
+    border-radius: 0;
     transition: border-color 0.18s ease;
   }
   .title::placeholder {
@@ -489,13 +509,13 @@
 
   .body {
     flex: 1;
-    min-height: 40svh; /* svh to match the app shell — avoids tipping the page into overflow on mobile */
+    min-height: 30svh; /* svh to match the app shell — avoids tipping the page into overflow on mobile */
     width: 100%;
     border: none;
     outline: none;
     resize: none;
     background: transparent;
-    padding: var(--space-2) 0 var(--space-6);
+    padding: var(--space-2) 0 var(--space-4);
     font-family: var(--font-body);
     font-size: var(--editor-font-size, 1.12rem);
     line-height: var(--body-line-height);
@@ -511,25 +531,25 @@
     outline: none;
   }
 
-  /* ---- Per-話 notes: お知らせ(前書き) / あとがき(後書き) — quiet, secondary to 本文 ---- */
+  /* ---- Per-話 notes: お知らせ(前書き) / あとがき(後書き) — quiet, secondary to 本文.
+     The same inset box as in the preview. ---- */
   .note {
     display: flex;
     flex-direction: column;
-    gap: var(--space-1);
-    padding-left: var(--space-3);
-    border-left: 2px solid var(--line-strong);
+    margin: var(--space-2) 0;
+    padding: var(--space-2) var(--space-3);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    background: var(--surface-sunken);
+    transition: border-color 0.18s ease;
   }
-  .note-fore {
-    margin-bottom: var(--space-4);
-  }
-  .note-after {
-    margin-bottom: var(--space-2);
+  .note:focus-within {
+    border-color: var(--accent);
+    box-shadow: inset 0 0 0 1px var(--accent);
   }
   .note-caption {
-    font-family: var(--font-sans);
-    font-size: 0.7rem;
+    font-size: 0.8rem;
     font-weight: 500;
-    letter-spacing: 0.04em;
     color: var(--ink-muted);
   }
   .note-area {
@@ -541,7 +561,7 @@
     background: transparent;
     padding: 0;
     font-family: var(--font-body);
-    font-size: 0.9rem;
+    font-size: 1rem;
     line-height: 1.7;
     color: var(--ink-soft);
   }
@@ -555,33 +575,21 @@
   /* Quiet ＋ affordance shown while a note is empty and collapsed. */
   .note-add {
     align-self: flex-start;
-    padding: var(--space-1) var(--space-2);
+    flex-shrink: 0;
+    margin-left: calc(var(--space-2) * -1); /* line the label up with the text */
+    padding: 0 var(--space-2);
     border: none;
-    border-radius: var(--radius-sm);
     background: transparent;
     color: var(--ink-muted);
-    font-family: var(--font-sans);
-    font-size: 0.8rem;
-    font-weight: 500;
-    transition:
-      color 0.16s ease,
-      background 0.16s ease;
   }
-  .note-add-fore {
-    margin-bottom: var(--space-4);
-  }
-  .note-add:hover {
-    color: var(--accent-strong);
-    background: var(--surface-sunken);
+  @media (hover: hover) {
+    .note-add:hover {
+      color: var(--accent-strong);
+      background: var(--surface-sunken);
+    }
   }
 
-  .error {
-    color: var(--danger);
-    font-size: 0.85rem;
-    margin-bottom: var(--space-2);
-  }
-
-  /* ---- Empty state ---- */
+  /* ---- Nothing open ---- */
   .empty-state {
     flex: 1;
     display: flex;
@@ -590,20 +598,7 @@
     justify-content: center;
     gap: var(--space-3);
     text-align: center;
-    padding: var(--space-6);
-  }
-  .empty-state .mark {
-    display: grid;
-    place-items: center;
-    width: 3rem;
-    height: 3rem;
-    border-radius: var(--radius-md);
-    background: var(--accent);
-    color: var(--accent-contrast);
-    font-weight: 700;
-    font-size: 1.5rem;
-    box-shadow: var(--shadow-md);
-    margin-bottom: var(--space-2);
+    padding: var(--space-5) var(--space-4);
   }
   .empty-state h2 {
     font-family: var(--font-serif);
@@ -613,32 +608,14 @@
   }
   .empty-state p {
     color: var(--ink-soft);
-    font-size: 0.95rem;
-    max-width: 22rem;
     line-height: 1.7;
   }
-  .cta {
+  .empty-state .btn {
     margin-top: var(--space-2);
-    padding: var(--space-3) var(--space-5);
-    border: none;
-    border-radius: var(--radius-pill);
-    background: var(--accent);
-    color: var(--accent-contrast);
-    font-weight: 600;
-    box-shadow: var(--shadow-sm);
-    transition:
-      background 0.18s ease,
-      transform 0.12s ease;
   }
-  .cta:hover {
-    background: var(--accent-strong);
-  }
-  .cta:active {
-    transform: scale(0.98);
-  }
-  .empty-hint {
+  .empty-state .empty-hint {
     margin-top: var(--space-3);
-    font-size: 0.82rem;
+    font-size: 0.95rem;
     color: var(--ink-muted);
   }
   .empty-hint kbd {
@@ -650,7 +627,7 @@
     background: var(--surface-sunken);
     color: var(--ink-soft);
     font-family: var(--font-sans);
-    font-size: 0.78rem;
+    font-size: 0.8rem;
     text-align: center;
   }
 
@@ -661,75 +638,77 @@
     justify-content: space-between;
     gap: var(--space-4);
     min-height: var(--statusbar-h);
-    padding: var(--space-2) var(--space-5);
+    padding: 0 var(--space-5);
     border-top: 1px solid var(--line);
     background: var(--surface);
   }
 
   .counts {
     display: flex;
-    align-items: baseline;
+    align-items: center;
     gap: var(--space-4);
     min-width: 0;
   }
-  .count-main {
-    display: inline-flex;
+  .total {
+    display: flex;
     align-items: baseline;
-    gap: 0.2rem;
-    color: var(--ink);
+    gap: var(--space-3);
+    white-space: nowrap;
+  }
+  .count-main {
+    font-size: 0.8rem;
+    color: var(--ink-soft);
   }
   .count-main strong {
+    margin-right: 0.15rem;
     font-size: 1.25rem;
     font-weight: 700;
     font-variant-numeric: tabular-nums;
-    letter-spacing: 0.01em;
-  }
-  .count-main .unit {
-    font-size: 0.8rem;
-    color: var(--ink-soft);
+    color: var(--ink);
   }
   .count-sub {
     font-size: 0.8rem;
     color: var(--ink-muted);
     font-variant-numeric: tabular-nums;
+    white-space: nowrap;
   }
-  .count-sub.pages {
-    color: var(--ink-soft);
-    font-weight: 500;
-  }
-  /* Session-written counter doubles as its own reset button. */
+  /* Session-written counter doubles as its own reset button; only the inner chip is drawn. */
   .count-session {
-    padding: 0.1rem var(--space-2);
-    border: 1px solid transparent;
-    border-radius: var(--radius-pill);
-    background: var(--accent-wash);
+    flex-shrink: 0;
+    padding: 0;
+    border: 0;
+    background: none;
     color: var(--accent-strong);
-    font-size: 0.78rem;
-    font-weight: 600;
+    white-space: nowrap;
+  }
+  .count-session > span {
+    display: block;
+    padding: 0.25rem var(--space-2);
+    border-radius: var(--radius-sm);
+    background: var(--accent-wash);
+    font-size: 0.8rem;
     font-variant-numeric: tabular-nums;
-    transition:
-      border-color 0.16s ease,
-      background 0.16s ease;
+    transition: box-shadow 0.16s ease;
   }
-  .count-session:hover {
-    border-color: var(--accent);
-  }
-  .count-session:active {
-    transform: scale(0.97);
+  @media (hover: hover) {
+    .count-session:hover > span {
+      box-shadow: inset 0 0 0 1px var(--accent);
+    }
   }
 
   .save-area {
     display: flex;
     align-items: center;
+    flex-shrink: 0;
     gap: var(--space-3);
   }
   .save-status {
-    display: inline-flex;
+    display: flex;
     align-items: center;
-    gap: var(--space-2);
-    font-size: 0.82rem;
+    gap: 6px;
+    font-size: 0.8rem;
     color: var(--ink-soft);
-    min-width: 5.5em;
+    white-space: nowrap;
   }
   .dot {
     width: 0.55rem;
@@ -737,7 +716,7 @@
     border-radius: 50%;
     background: var(--ink-muted);
     flex-shrink: 0;
-    transition: background 0.2s ease;
+    animation: nv-saved 0.35s cubic-bezier(0.22, 1, 0.36, 1);
   }
   .save-status[data-status='idle'] .dot,
   .save-status[data-status='saved'] .dot {
@@ -746,10 +725,6 @@
   .save-status[data-status='dirty'] .dot {
     background: var(--warn);
   }
-  .save-status[data-status='saving'] .dot {
-    background: var(--accent);
-    animation: nv-pulse 1s ease-in-out infinite;
-  }
   .save-status[data-status='error'] .dot {
     background: var(--danger);
   }
@@ -757,85 +732,74 @@
     color: var(--danger);
   }
 
-  @keyframes nv-pulse {
-    0%,
-    100% {
-      opacity: 1;
-    }
-    50% {
-      opacity: 0.35;
+  @keyframes nv-saved {
+    40% {
+      scale: 1.9;
     }
   }
 
-  .save {
-    padding: var(--space-2) var(--space-4);
-    border: 1px solid var(--line-strong);
-    border-radius: var(--radius-sm);
-    background: var(--surface);
-    color: var(--ink-soft);
-    font-size: 0.85rem;
-    font-weight: 500;
-    transition:
-      background 0.18s ease,
-      border-color 0.18s ease,
-      color 0.18s ease,
-      transform 0.12s ease;
+  /* While a long preview scrolls, keep the way back to 編集 in reach — and, where there is room to
+     spare, the status bar. (Not on a phone held sideways: the text needs that height.) */
+  @media (min-height: 30rem) {
+    .toolbar {
+      position: sticky;
+      top: var(--header-h);
+      z-index: 5;
+    }
   }
-  .save:hover {
-    background: var(--surface-sunken);
-    border-color: var(--accent);
-    color: var(--ink);
-  }
-  .save:active {
-    transform: scale(0.97);
+  @media (min-height: 30rem) and (min-width: 720.02px) {
+    .statusbar {
+      position: sticky;
+      bottom: 0;
+      z-index: 5;
+    }
   }
 
   @media (max-width: 720px) {
     .page {
-      padding: var(--space-4) var(--space-4) var(--space-3);
+      padding: var(--space-1) var(--space-4) 0;
     }
     .toolbar {
-      padding: var(--space-3) var(--space-4) 0;
+      padding: var(--space-1) var(--space-4) 0;
     }
     .statusbar {
-      padding: var(--space-2) var(--space-4);
+      gap: var(--space-2);
+      padding: 0 var(--space-3);
     }
-    .count-main strong {
-      font-size: 1.1rem;
+    .counts,
+    .save-area {
+      gap: var(--space-2);
     }
     /* Reclaim room for 枚数 + session count on small screens. */
     .hide-narrow {
       display: none;
     }
+    .total {
+      flex-direction: column;
+      gap: 0;
+      line-height: 1.25;
+    }
+    .count-main strong {
+      font-size: 1.1rem;
+    }
+    .save {
+      padding: 0 var(--space-3);
+    }
   }
 
-  /* Phones: keep the toolbar + status bar on one line each (no internal wrapping). */
+  /* Phones: the title is right below, so the breadcrumb keeps only the novel. */
   @media (max-width: 480px) {
-    .breadcrumb .crumb.novel {
-      max-width: 9ch;
+    .breadcrumb .sep,
+    .breadcrumb .episode {
+      display: none;
     }
-    .breadcrumb .crumb.episode {
-      max-width: 12ch;
+    .statusbar:has([data-status='error']) .count-session {
+      display: none;
     }
-    .statusbar {
-      gap: var(--space-2);
-      padding: var(--space-2) var(--space-3);
-    }
-    .counts {
-      gap: var(--space-3);
-    }
-    .count-main,
-    .count-sub,
-    .count-session,
-    .save-status,
-    .save {
-      white-space: nowrap;
-    }
-    .save-status {
-      min-width: 0; /* let it size to content instead of reserving 5.5em */
-    }
-    .save-area {
-      gap: var(--space-2);
+  }
+  @media (max-width: 22.4rem) {
+    .count-session {
+      display: none;
     }
   }
 </style>

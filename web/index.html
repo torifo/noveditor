@@ -3,14 +3,35 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ノヴェディタ — 小説エディタ</title>
+    <meta name="description" content="小説・ライトノベル・エッセイを書くためのエディタ。ブラウザだけで使えて、オフラインでも書けます。書いた文は自動で端末の中に保存され、外へは送られません。" />
     <!-- theme_color は仮（vite-plugin-pwa が manifest/icon link を注入する） -->
     <meta name="theme-color" content="#7f52ff" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="apple-touch-icon" href="/pwa-192.png" />
-    <title>ノヴェディタ — 小説エディタ</title>
+    <link rel="canonical" href="https://torifo.github.io/noveditor/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="ノヴェディタ" />
+    <meta property="og:title" content="ノヴェディタ — 小説エディタ" />
+    <meta property="og:description" content="小説・ライトノベル・エッセイを書くためのエディタ。オフラインでも書けて、自動で端末の中に保存されます。" />
+    <meta property="og:url" content="https://torifo.github.io/noveditor/" />
+    <meta property="og:image" content="https://torifo.github.io/noveditor/og.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="ノヴェディタの画面" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <!-- Before first paint, so 夜 / セピア never flash white while the app loads. -->
+    <script>
+      try {
+        document.documentElement.dataset.theme = localStorage.getItem('noveditor:theme') || 'light'
+      } catch {}
+    </script>
   </head>
   <body>
-    <div id="app"></div>
+    <div id="app">
+      <!-- Shown until the app starts (main.ts clears it). -->
+      <p class="boot">開いています…<br />しばらく待っても変わらないときは、通信を確かめて、ページを開き直してください。</p>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

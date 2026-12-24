@@ -34,9 +34,9 @@ cd web && pnpm install && pnpm dev                        # ② Web を起動 �
 
 ## コア体験
 - **小説向けの構造**: 「小説 → 話(エピソード)」の 2 階層で長編を管理し、思いついた順に書き進められる。
-- **消えない**: 保存は端末内(localStorage)。Repository ラウンドトリップと自己修復を Vitest で担保。
+- **消えない**: 保存は端末内(localStorage)。書いている途中も数秒ごと、ページを閉じる・ほかのアプリへ移るときはその場で保存し、保存できないときは文を画面に残して知らせる。Repository ラウンドトリップ・自己修復・書きかけの保護を Vitest で担保。
 - **オフライン完結**: PWA としてインストール可能・オフライン起動可能。本文をサーバへ送らない。
-- **執筆に集中**: 文字数/行数カウント・集中モード・紙のような本文テーマ・⌘K コマンドパレット＋全文検索。
+- **執筆に集中**: 文字数/行数カウント・集中モード・紙のような本文テーマ・全文検索とコマンドパレット(上の虫めがね、または ⌘K)。
 - **お知らせ／あとがき**: 話ごと＋小説共通の冒頭(お知らせ)・末尾(あとがき)を本文と分けて管理(空なら自動で隠す)。
 - **記法エクスポート**: 小説家になろう・カクヨム・アルファポリス向けの記法へ変換し、コピー / `.txt` 出力。
 
@@ -56,7 +56,7 @@ cd web && pnpm install && pnpm dev                        # ② Web を起動 �
 - **Web**: Svelte 5 ＋ Vite 6 ＋ TypeScript 5(パッケージマネージャ: pnpm)
 - **PWA**: vite-plugin-pwa(Workbox)が manifest と Service Worker を自動生成(手書き SW なし・`registerType: 'prompt'`＝新バージョンは通知し「更新」操作で適用・アプリシェルを precache してオフライン起動)
 - **Android**: Jetpack Compose ＋ Material 3(AGP 9.2・Compose BOM・`core/` を `jvm()` ターゲットで再利用)
-- **テスト**: Vitest(Web/core の Repository ラウンドトリップ・記法エクスポート)＋ JUnit(Android の Repository)
+- **テスト**: Vitest(Web/core の Repository ラウンドトリップ・書きかけの保護・記法エクスポート)＋ JUnit(Android の Repository)
 
 ## 開発セットアップ
 
@@ -85,3 +85,5 @@ pnpm test                                                # Vitest
 © 2026 torifo. All rights reserved.
 
 無断での利用・改変・再配布はできません。2026年12月23日までに MIT License で公開した版には、その版のライセンスがそのまま適用されます。
+
+同梱の書体（Shippori Mincho・Zen Kaku Gothic New）は、SIL Open Font License 1.1 です（`web/src/assets/fonts/` の `OFL-*.txt`）。

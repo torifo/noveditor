@@ -20,9 +20,13 @@ const updateSW = registerSW({
 // document root, so the first paint already reflects the user's preferences (no theme flash).
 const settings = new Settings()
 
-const app = mount(App, {
-  target: document.getElementById('app')!,
-  props: { settings },
-})
-
-export default app
+const target = document.getElementById('app')!
+target.textContent = '' // the loading message in index.html
+try {
+  mount(App, { target, props: { settings } })
+} catch (e) {
+  // Storage is blocked, so nothing could be saved: say so rather than show a blank page.
+  console.error('[noveditor]', e)
+  target.innerHTML =
+    '<p class="boot">このブラウザは、書いた文を保存できない設定になっています。サイトのデータの保存を許可してから、ページを開き直してください。</p>'
+}

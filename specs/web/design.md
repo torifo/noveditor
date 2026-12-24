@@ -90,7 +90,7 @@ sequenceDiagram
 - **core の消費**: core を `js(IR){ browser() }` で `binaries.library()` 出力し、`@JsExport` 公開 API に対し `generateTypeScriptDefinitions()` で `.d.mts` を生成。web は npm 依存（ローカルリンク可）として import。`Manuscript` の JSON 直列化は core 側の serializer 経路を使う。
 - **LocalStorageManuscriptRepository**: TypeScript で `ManuscriptRepository`(port) を実装。キー設計 `noveditor:manuscript:<id>`（原稿本体 JSON）＋ `noveditor:index`（Summary 配列）。例外は捕捉して呼び出し元へ失敗を返す。
   - **整合性（原子性が無い前提）**: `save` は **本文キーを先に書き、その後 index を更新**（途中失敗で index が本文を先行参照しない）。`delete` は本文キー削除 → index から該当 Summary 除去の順。起動時に index と本文キーを突合し、**本文を欠く index エントリは一覧から除外、index に無い孤立本文は読み飛ばし**（自己修復）。`title`/`updatedAt` は index と本文で重複保持するため、保存時は両者を必ず同値で更新する。
-- **Editor UI（Svelte）**: 編集領域は DOM（`textarea` から開始、将来 `contenteditable` へ拡張余地。Svelte はきめ細かい更新で contenteditable と競合しにくい）＋ **タイトル入力欄**。`compositionstart`/`compositionend` を監視し、IME 未確定中は `countStats` 呼び出しをスキップ（US-001 AC）。本文・タイトル編集を **debounce で自動保存**し、**明示保存ボタン**も同一 `save` 経路。一覧からの **削除**（確認 UI・仮）・新規/切替の最小操作。新規作成時は **アダプタが `id`/`createdAt` を採番**（`crypto.randomUUID()` / `Date.now()`）。文言は仮。
+- **Editor UI（Svelte）**: 編集領域は DOM（`textarea` から開始、将来 `contenteditable` へ拡張余地。Svelte はきめ細かい更新で contenteditable と競合しにくい）＋ **タイトル入力欄**。`compositionstart`/`compositionend` を監視し、IME 未確定中は `countStats` 呼び出しをスキップ（US-001 AC）。本文・タイトル編集を **debounce で自動保存**（書き続けているあいだも 3 秒ごと、`pagehide`・`visibilitychange` では即時）し、**明示保存ボタン**も同一 `save` 経路。一覧からの **削除**（確認 UI・仮）・新規/切替の最小操作。新規作成時は **アダプタが `id`/`createdAt` を採番**（`crypto.randomUUID()` / `Date.now()`）。文言は仮。
 - **PWA（vite-plugin-pwa）**: `manifest`（name/icons/`display: standalone`・**名称/アイコンは仮**）と Service Worker を vite-plugin-pwa（Workbox）で自動生成し、アプリシェルを precache（cache-first・オフライン起動）。SW 手書きは行わず、`registerType`/`globPatterns` で制御。HTTPS/localhost 前提。
 
 > 将来のエディタエンジン（ルビ/縦書き）候補の **CodeMirror 6 / ProseMirror** はフレームワーク非依存のため、この Svelte 採用で縛られない（MVP は素の `textarea` ＋ core 統計）。
@@ -99,7 +99,8 @@ sequenceDiagram
 
 | ケース | 戦略 |
 |---|---|
-| LocalStorage 保存失敗（容量超過等） | 例外捕捉 → UI に失敗通知、編集中バッファは保持（US-003 AC） |
+| LocalStorage 保存失敗（容量超過等） | 例外捕捉 → UI に失敗通知、編集中バッファは保持し、保存できるまで別の話へ切り替えない（US-003 AC） |
+| LocalStorage が使えない（ブラウザの設定で禁止） | 書ける画面を出さず、保存の許可を求める案内を表示 |
 | 破損 JSON / スキーマ不一致の読み出し | 当該原稿を読み飛ばし、一覧から除外候補としてログ。アプリは起動継続 |
 | index と本文キーの不整合（本文欠落 / 孤立本文） | 起動時の突合で、本文を欠く index は一覧から除外、index に無い孤立本文は読み飛ばし（自己修復・ログ）。アプリは起動継続 |
 | 保存データ皆無 | 空の初期状態（US-004 AC） |

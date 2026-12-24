@@ -11,6 +11,8 @@
   import HelpOverlay from './ui/HelpOverlay.svelte'
   import Welcome from './ui/Welcome.svelte'
   import ExportOverlay from './ui/ExportOverlay.svelte'
+  import { NOVELS_INDEX_KEY } from './repository/LocalStorageNovelRepository'
+  import { onCloseRequest } from './ui/closeRequest'
   import { gotoAdjacentEpisode } from './ui/commands'
   import { sc } from './ui/shortcut'
 
@@ -43,6 +45,25 @@
   let paletteOpen = $state(false)
   let helpOpen = $state(false)
   let exportOpen = $state(false)
+  const overlayOpen = $derived(paletteOpen || helpOpen || exportOpen || showWelcome)
+
+  // The narrow-screen drawer and 集中モード each close on Esc and on Android's back.
+  const drawerOpen = $derived(sidebarOpen && !isWide && !settings.focusMode)
+  $effect(() => {
+    if (drawerOpen) return onCloseRequest(() => (sidebarOpen = false))
+  })
+  $effect(() => {
+    if (settings.focusMode) return onCloseRequest(() => settings.exitFocusMode())
+  })
+
+  // Nothing should be lost if the page goes away now: text that couldn't be saved is only on screen.
+  const wouldLoseText = $derived(app.unsaved && app.saveStatus === 'error')
+  $effect(() => {
+    if (!wouldLoseText) return
+    const ask = (e: BeforeUnloadEvent) => e.preventDefault()
+    window.addEventListener('beforeunload', ask)
+    return () => window.removeEventListener('beforeunload', ask)
+  })
 
   function toggleSidebar() {
     sidebarOpen = !sidebarOpen
@@ -76,20 +97,28 @@
     }
     mq.addEventListener('change', onBreakpoint)
 
-    // Global keyboard shortcuts. Overlays (palette/help) own their own Esc/outside-click dismissal.
-    //   ⌘K  command palette (toggle)     ?    help (when not typing, no overlay open)
+    // Leaving (tab closed, app switched, page reloaded) must not cost the last second of typing;
+    // coming back, or another window saving, must not leave older text on screen.
+    function onVisibility() {
+      if (document.visibilityState === 'hidden') void app.persistPending()
+      else void app.reloadIfStale()
+    }
+    const onPageHide = () => void app.persistPending()
+    function onStorage(e: StorageEvent) {
+      if (e.key === NOVELS_INDEX_KEY) void app.reloadIfStale() // written last on every save
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    window.addEventListener('pagehide', onPageHide)
+    window.addEventListener('storage', onStorage)
+
+    // Global keyboard shortcuts. An open dialog owns its keys (only ⌘K and ⌘S still work).
+    //   ⌘K  command palette (toggle)     ?    help (when not typing)
     //   ⌘S  save                         ⌘N   new 話        ⌘⇧N  new 小説
     //   ⌘\  集中モード                    ⌘⌥↑/⌘⌥↓  前の話 / 次の話
-    //   Esc exits 集中モード (when no overlay is open).
     function onKeydown(e: KeyboardEvent) {
-      if (e.key === 'Escape' && settings.focusMode && !paletteOpen && !helpOpen) {
-        settings.exitFocusMode()
-        return
-      }
-
-      // Bare ? → help. Ignored while typing or when an overlay is already open (it handles its own keys).
+      // Bare ? → help. Ignored while typing.
       if (e.key === '?' && !e.metaKey && !e.ctrlKey && !e.altKey) {
-        if (isTypingTarget(e) || paletteOpen || helpOpen) return
+        if (isTypingTarget(e) || overlayOpen) return
         e.preventDefault()
         helpOpen = true
         return
@@ -98,13 +127,13 @@
       if (!(e.metaKey || e.ctrlKey)) return
       const k = e.key.toLowerCase()
 
-      // ⌘K toggles the palette (works everywhere, even while typing).
+      // ⌘K opens the palette (works everywhere, even while typing); the palette closes on it.
       if (k === 'k' && !e.altKey) {
         e.preventDefault()
-        paletteOpen = !paletteOpen
-        if (paletteOpen) helpOpen = false
+        openPalette()
         return
       }
+      if (overlayOpen && k !== 's') return
 
       // ⌘⌥↑ / ⌘⌥↓ — move between 話 within the open novel.
       if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
@@ -137,24 +166,38 @@
     window.addEventListener('keydown', onKeydown)
     return () => {
       window.removeEventListener('keydown', onKeydown)
+      document.removeEventListener('visibilitychange', onVisibility)
+      window.removeEventListener('pagehide', onPageHide)
+      window.removeEventListener('storage', onStorage)
       mq.removeEventListener('change', onBreakpoint)
     }
   })
+
+  /** 本文へ: straight to the writing field when a 話 is open, else to <main>. */
+  function skipToWriting(e: MouseEvent) {
+    if (!app.hasEpisode) return
+    e.preventDefault()
+    app.requestFocus('body')
+  }
 
   // After navigating, fold the sidebar only when narrow (on wide it stays open for quick switching).
   function closeSidebar() {
     if (!isWide) sidebarOpen = false
   }
 
-  // While a modal overlay is open, make the rest of the app inert so Tab focus can't escape behind
-  // it (aria-modal alone doesn't stop the physical Tab key).
-  const overlayOpen = $derived(paletteOpen || helpOpen || exportOpen || showWelcome)
+  // The drawer goes first: whatever the search opens would otherwise sit hidden behind it.
+  function openPalette() {
+    closeSidebar()
+    paletteOpen = true
+  }
 </script>
 
+<a class="skip" href="#main" onclick={skipToWriting}>本文へ</a>
+
 <div class="app" class:focus-mode={settings.focusMode} class:sidebar-open={sidebarOpen}>
-  <header class="app-header nv-enter" style="--nv-delay: 0ms" inert={overlayOpen}>
+  <header class="app-header nv-enter" style="--nv-delay: 0ms">
     <button
-      class="nav-toggle"
+      class="icon-btn"
       aria-label={sidebarOpen ? '小説一覧を閉じる' : '小説一覧を開く'}
       aria-expanded={sidebarOpen}
       aria-controls="novel-sidebar"
@@ -174,14 +217,18 @@
 
     <h1 class="wordmark">
       <img class="mark" src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" width="28" height="28" />
-      <!-- keep-all forbids mid-word kana breaks; <wbr> is the only allowed break point,
-           so when it must wrap on a narrow screen it splits as ノヴェ / ディタ. -->
-      <span class="word">ノヴェ<wbr />ディタ</span>
+      <span class="word">ノヴェディタ</span>
     </h1>
 
     <div class="header-tools">
+      <button class="icon-btn" aria-label="検索と操作" title={`検索と操作 (${sc('K')})`} onclick={openPalette}>
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+          <circle cx="10.5" cy="10.5" r="6" fill="none" stroke="currentColor" stroke-width="1.7" />
+          <path d="m15 15 5 5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
+        </svg>
+      </button>
       <button
-        class="tool-btn"
+        class="icon-btn"
         aria-label="集中モード"
         aria-pressed={settings.focusMode}
         title={`集中モード (${sc('\\')})`}
@@ -198,7 +245,7 @@
         </svg>
       </button>
       <button
-        class="tool-btn"
+        class="icon-btn"
         aria-label="エクスポート"
         title={`エクスポート (${sc('E')})`}
         disabled={!app.hasEpisode}
@@ -215,12 +262,7 @@
           />
         </svg>
       </button>
-      <button
-        class="tool-btn"
-        aria-label="ヘルプ"
-        title="ヘルプ (?)"
-        onclick={() => (helpOpen = true)}
-      >
+      <button class="icon-btn" aria-label="ヘルプ" title="ヘルプ (?)" onclick={() => (helpOpen = true)}>
         <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
           <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.7" />
           <path
@@ -237,12 +279,12 @@
     </div>
   </header>
 
-  <div class="layout" inert={overlayOpen}>
+  <div class="layout">
     <div class="sidebar nv-enter" id="novel-sidebar" inert={!sidebarOpen} style="--nv-delay: 60ms">
       <NovelList {app} onNavigate={closeSidebar} />
     </div>
 
-    <main class="main nv-enter" style="--nv-delay: 120ms">
+    <main class="main nv-enter" id="main" tabindex="-1" inert={drawerOpen} style="--nv-delay: 120ms">
       <Editor {app} {settings} />
     </main>
   </div>
@@ -250,13 +292,14 @@
   {#if sidebarOpen}
     <button
       class="sidebar-backdrop"
+      tabindex="-1"
       aria-label="小説一覧を閉じる"
       onclick={() => (sidebarOpen = false)}
     ></button>
   {/if}
 
   {#if settings.focusMode}
-    <button class="focus-exit" title="集中モードを終了 (Esc)" onclick={() => settings.exitFocusMode()}>
+    <button class="btn focus-exit" title="集中モードを終了 (Esc)" onclick={() => settings.exitFocusMode()}>
       <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
         <path
           d="M9 5 5 9m0-4 4 4M15 5l4 4m0-4-4 4M9 19l-4-4m0 4 4-4M15 19l4-4m0 4-4-4"
@@ -270,8 +313,10 @@
     </button>
   {/if}
 
-  <Toast {app} />
-  <UpdateToast />
+  <div class="toasts">
+    <UpdateToast />
+    <Toast {app} />
+  </div>
 
   {#if paletteOpen}
     <CommandPalette
@@ -279,14 +324,8 @@
       {settings}
       {toggleSidebar}
       onClose={() => (paletteOpen = false)}
-      openHelp={() => {
-        paletteOpen = false
-        helpOpen = true
-      }}
-      openExport={() => {
-        paletteOpen = false
-        exportOpen = true
-      }}
+      openHelp={() => (helpOpen = true)}
+      openExport={() => (exportOpen = true)}
     />
   {/if}
 
@@ -309,9 +348,8 @@
     flex-direction: column;
     min-height: 100vh;
     min-height: 100svh; /* stable small-viewport height: doesn't resize with the mobile address bar, so the in-flow footer never jumps or leaves a gap below it */
-    /* Mirrors the .sidebar width below (keep the two in sync), exposed as a var so the toast
-       layers can center within the editor area rather than the whole viewport. */
-    --sidebar-w: 16rem;
+    /* Width the list takes beside the editor — the toasts center in what is left. */
+    --sidebar-w: 18rem;
   }
   .app:not(.sidebar-open) {
     --sidebar-w: 0px;
@@ -320,14 +358,14 @@
   .app-header {
     display: flex;
     align-items: center;
-    gap: var(--space-3);
+    gap: var(--space-2);
     height: var(--header-h);
-    padding: 0 var(--space-4);
+    padding: 0 var(--space-3);
     background: var(--surface);
     border-bottom: 1px solid var(--line);
     position: sticky;
     top: 0;
-    z-index: 30;
+    z-index: 42; /* above the drawer, so the settings panel that hangs from here isn't covered */
   }
 
   .wordmark {
@@ -341,8 +379,6 @@
     user-select: none;
   }
   .mark {
-    width: 1.75rem;
-    height: 1.75rem;
     flex-shrink: 0;
     display: block;
     /* favicon.svg already carries its own rounded corners + soft shadow */
@@ -351,29 +387,10 @@
     font-family: var(--font-wordmark);
     font-weight: 600;
     /* Fluid: full size on desktop/tablet, gently smaller on phones so it stays one tidy line. */
-    font-size: clamp(1.05rem, 1.5vw + 0.7rem, 1.25rem);
+    font-size: clamp(0.95rem, 2.7vw + 0.35rem, 1.25rem);
     letter-spacing: 0.08em;
     line-height: 1.1;
-    /* Keep カタカナ as one unit — never split ノヴェディ / タ mid-word (CJK allows kana breaks). */
-    word-break: keep-all;
-    color: var(--ink);
-  }
-
-  /* Sidebar toggle — available at every width so the editor can always take the full canvas. */
-  .nav-toggle {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 2.25rem;
-    height: 2.25rem;
-    border: 1px solid var(--line);
-    border-radius: var(--radius-sm);
-    background: var(--surface);
-    color: var(--ink-soft);
-    flex-shrink: 0;
-  }
-  .nav-toggle:hover {
-    background: var(--surface-sunken);
+    white-space: nowrap;
     color: var(--ink);
   }
 
@@ -382,95 +399,57 @@
     margin-left: auto;
     display: inline-flex;
     align-items: center;
-    gap: var(--space-2);
-  }
-  .tool-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 2.25rem;
-    height: 2.25rem;
-    border: 1px solid var(--line);
-    border-radius: var(--radius-sm);
-    background: var(--surface);
-    color: var(--ink-soft);
-    transition:
-      background 0.18s ease,
-      border-color 0.18s ease,
-      color 0.18s ease;
-  }
-  .tool-btn:hover {
-    background: var(--surface-sunken);
-    color: var(--ink);
-  }
-  .tool-btn[aria-pressed='true'] {
-    border-color: var(--accent);
-    color: var(--accent-strong);
-    background: var(--accent-wash);
-  }
-  .tool-btn:disabled {
-    opacity: 0.4;
-    cursor: not-allowed;
-  }
-  .tool-btn:disabled:hover {
-    background: var(--surface);
-    color: var(--ink-soft);
   }
 
   /* Phones: compact the chrome so the wordmark isn't cramped between the toggle and the tools. */
   @media (max-width: 30rem) {
     .app-header {
-      gap: var(--space-2);
-      padding: 0 var(--space-3);
+      gap: 0;
+      padding: 0 6px;
     }
-    .nav-toggle,
-    .tool-btn {
-      width: 2rem;
-      height: 2rem;
+    .wordmark {
+      gap: 6px;
     }
     .mark {
       width: 1.5rem;
       height: 1.5rem;
     }
-    .header-tools {
-      gap: var(--space-1);
-    }
     .word {
       letter-spacing: 0.04em;
+    }
+  }
+  /* No room for the mark and the name beside six buttons: most phones keep the name … */
+  @media (min-width: 22.401rem) and (max-width: 25.7rem) {
+    .mark {
+      display: none;
+    }
+    .word {
+      font-size: min((100vw - 17.25rem) / 6.24, 2.7vw + 0.35rem); /* 6 letters, 0.04em apart */
+    }
+  }
+  /* … and where even that is too long, the mark stands for the name (still read out). */
+  @media (max-width: 22.4rem) {
+    .word {
+      position: absolute;
+      clip-path: inset(50%);
     }
   }
 
   /* ---- 集中モード (focus mode): hide all chrome, leave only the paper ---- */
   .app.focus-mode .app-header,
-  .app.focus-mode .sidebar {
+  .app.focus-mode .sidebar,
+  .app.focus-mode .sidebar-backdrop {
     display: none;
   }
-
-  /* Faint floating exit affordance, bottom-right. */
+  /* The way out sits where the status bar was; the editor leaves this strip free. */
   .focus-exit {
     position: fixed;
-    right: var(--space-5);
-    bottom: var(--space-5);
+    right: var(--space-4);
+    bottom: 5px;
     z-index: 45;
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-2);
-    padding: var(--space-2) var(--space-3);
-    border: 1px solid var(--line-strong);
-    border-radius: var(--radius-pill);
-    background: var(--surface);
-    color: var(--ink-muted);
-    font-size: 0.78rem;
-    box-shadow: var(--shadow-md);
-    opacity: 0.45;
-    transition:
-      opacity 0.2s ease,
-      color 0.2s ease;
   }
-  .focus-exit:hover,
-  .focus-exit:focus-visible {
-    opacity: 1;
-    color: var(--ink);
+  .app.focus-mode .main {
+    padding-bottom: var(--statusbar-h);
   }
 
   .layout {
@@ -480,30 +459,35 @@
     min-height: 0;
   }
 
+  /*
+   * ≥1024px (WIDE_QUERY): the sidebar is an INLINE panel that pushes the editor and folds to zero
+   * width so the canvas can take the full width. It stays put while a long preview scrolls. Below
+   * 1024px it becomes an off-canvas DRAWER that slides over the editor (with a tap-to-close
+   * backdrop) — opening 小説一覧 never crushes the writing surface on a phone. (The script already
+   * defaults it folded below WIDE_QUERY.) Folded, it is `visibility: hidden` as well as `inert`.
+   */
   .sidebar {
-    width: 16rem;
+    position: sticky;
+    top: var(--header-h);
+    align-self: flex-start;
+    width: var(--sidebar-w);
+    height: calc(100vh - var(--header-h));
+    height: calc(100svh - var(--header-h));
     flex-shrink: 0;
     border-right: 1px solid var(--line);
     background: var(--surface);
-    overflow-y: auto;
-  }
-
-  /*
-   * ≥1024px (WIDE_QUERY): the sidebar is an INLINE panel that pushes the editor and folds to zero
-   * width so the canvas can take the full width. Below 1024px it becomes an off-canvas DRAWER that
-   * slides over the editor (with a tap-to-close backdrop) — opening 小説一覧 never crushes the
-   * writing surface on a phone. (The script already defaults it folded below WIDE_QUERY.)
-   */
-  .sidebar {
+    overflow: hidden auto;
+    overscroll-behavior: contain;
     transition:
       width 0.22s cubic-bezier(0.22, 1, 0.36, 1),
-      opacity 0.18s ease;
+      opacity 0.18s ease,
+      visibility 0s;
   }
   .app:not(.sidebar-open) .sidebar {
-    width: 0;
     opacity: 0;
-    overflow: hidden;
-    border-right-color: transparent;
+    visibility: hidden;
+    border-right-width: 0;
+    transition-delay: 0s, 0s, 0.22s; /* hide only once it has folded away */
   }
 
   /* Tap-to-close scrim — only rendered while the drawer is open, only shown below WIDE_QUERY. */
@@ -517,30 +501,31 @@
          (toasts then center on the whole canvas, not a phantom sidebar column). */
       --sidebar-w: 0px;
     }
-    .sidebar {
+    .sidebar,
+    .app:not(.sidebar-open) .sidebar {
       position: fixed;
-      top: var(--header-h);
       bottom: 0;
       left: 0;
-      width: min(16rem, 82vw);
+      align-self: stretch;
+      width: min(20rem, 88vw);
+      height: auto;
       z-index: 40;
+      opacity: 1;
       /* nv-enter animates `transform` (translateY) with fill:both, which would permanently
          override the off-canvas translateX below and leave the drawer stuck on-screen. Disable
          the entrance animation here so the drawer can actually slide in/out and hide when closed. */
       animation: none;
-      transform: translateX(-100%);
-      transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+      transition:
+        transform 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+        visibility 0s;
+    }
+    .sidebar {
       box-shadow: var(--shadow-lg);
     }
-    .app.sidebar-open .sidebar {
-      transform: translateX(0);
-    }
-    /* Off-canvas hides via transform here, not width — undo the inline-push collapse. */
     .app:not(.sidebar-open) .sidebar {
-      width: min(16rem, 82vw);
-      opacity: 1;
-      overflow-y: auto;
-      border-right-color: var(--line);
+      transform: translateX(-100%);
+      box-shadow: none;
+      transition-delay: 0s, 0.24s;
     }
     .sidebar-backdrop {
       display: block;
@@ -550,18 +535,10 @@
       margin: 0;
       padding: 0;
       border: 0;
+      border-radius: 0;
       background: rgba(20, 18, 24, 0.34);
-      cursor: pointer;
-      animation: nv-scrim 0.18s ease both;
-    }
-  }
-
-  @keyframes nv-scrim {
-    from {
-      opacity: 0;
-    }
-    to {
-      opacity: 1;
+      scale: 1 !important; /* a scrim, not a button to press in */
+      animation: nv-fade 0.18s ease both;
     }
   }
 
@@ -570,10 +547,27 @@
     min-width: 0;
     display: flex;
   }
+  .main:focus {
+    outline: none; /* only ever focused by the skip link, to move the reading position */
+  }
 
   /* Staggered entrance honoring per-element delay. */
   .nv-enter {
     animation-delay: var(--nv-delay, 0ms);
   }
 
+  /* Both toasts stack here: centered within the editor area, clear of the status bar. */
+  .toasts {
+    position: fixed;
+    left: var(--sidebar-w);
+    right: 0;
+    bottom: calc(var(--statusbar-h) + var(--space-3));
+    z-index: 41;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--space-2);
+    padding: 0 var(--space-3);
+    pointer-events: none;
+  }
 </style>

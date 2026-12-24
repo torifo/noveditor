@@ -13,8 +13,8 @@ export interface EpisodeExportInput {
 }
 
 /**
- * The converted, site-ready pieces. Posting sites have SEPARATE 前書き／後書き fields, so we keep
- * them apart (the UI offers each as its own copy block). `''` when empty.
+ * The converted, site-ready pieces. 前書き／後書き stay apart from the 本文 (the UI offers each as its
+ * own copy block): なろう has fields for them, elsewhere the writer decides. `''` when empty.
  */
 export interface EpisodeExportResult {
   /** 前書き（お知らせ）: 小説共通 → この話 の順に結合。 */

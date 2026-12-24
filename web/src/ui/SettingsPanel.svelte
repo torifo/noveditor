@@ -8,6 +8,7 @@
     LINE_WIDTH_MAX,
   } from '../state/settings.svelte'
   import { pwaInstall } from '../state/pwaInstall.svelte'
+  import { onCloseRequest } from './closeRequest'
 
   let { settings }: { settings: Settings } = $props()
 
@@ -35,13 +36,7 @@
     if (refocus) triggerEl?.focus()
   }
 
-  // Esc closes (and returns focus to the trigger); pointerdown outside closes.
-  function onKeydown(e: KeyboardEvent) {
-    if (e.key === 'Escape' && open) {
-      e.stopPropagation()
-      close(true)
-    }
-  }
+  // Esc / back closes (and returns focus to the trigger); pointerdown outside closes.
   function onPointerDown(e: PointerEvent) {
     if (!open) return
     if (rootEl && !rootEl.contains(e.target as Node)) close()
@@ -50,19 +45,19 @@
   $effect(() => {
     if (!open) return
     document.addEventListener('pointerdown', onPointerDown, true)
-    document.addEventListener('keydown', onKeydown, true)
+    const stopWatching = onCloseRequest(() => close(true))
     // Move focus into the panel for keyboard users.
     queueMicrotask(() => panelEl?.focus())
     return () => {
       document.removeEventListener('pointerdown', onPointerDown, true)
-      document.removeEventListener('keydown', onKeydown, true)
+      stopWatching()
     }
   })
 </script>
 
 <div class="settings" bind:this={rootEl}>
   <button
-    class="gear"
+    class="icon-btn"
     bind:this={triggerEl}
     aria-label="設定"
     aria-haspopup="dialog"
@@ -99,12 +94,7 @@
         <span class="glabel" id="set-theme">テーマ</span>
         <div class="seg" role="group" aria-labelledby="set-theme">
           {#each themes as t (t.value)}
-            <button
-              class="seg-btn"
-              class:active={settings.theme === t.value}
-              aria-pressed={settings.theme === t.value}
-              onclick={() => settings.setTheme(t.value)}
-            >
+            <button aria-pressed={settings.theme === t.value} onclick={() => settings.setTheme(t.value)}>
               {t.label}
             </button>
           {/each}
@@ -126,9 +116,9 @@
         />
       </section>
 
-      <section class="group">
+      <section class="group width">
         <label class="glabel" for="set-width">
-          行幅 <span class="val">1行 約{charsPerLine}文字</span>
+          行幅 <span class="val">1行に約{charsPerLine}文字</span>
         </label>
         <input
           id="set-width"
@@ -141,35 +131,34 @@
         />
       </section>
 
-      <section class="group row">
-        <label class="glabel" for="set-tw">タイプライタースクロール</label>
-        <button
-          id="set-tw"
-          class="switch"
-          role="switch"
-          aria-label="タイプライタースクロール"
-          aria-checked={settings.typewriter}
-          onclick={() => settings.toggleTypewriter()}
-        >
-          <span class="knob"></span>
-        </button>
+      <section class="group">
+        <div class="row">
+          <label class="glabel" for="set-tw">タイプライタースクロール</label>
+          <button
+            id="set-tw"
+            class="switch"
+            role="switch"
+            aria-label="タイプライタースクロール"
+            aria-checked={settings.typewriter}
+            onclick={() => settings.toggleTypewriter()}
+          >
+            <span class="knob"></span>
+          </button>
+        </div>
+        <p class="caption">書いている行を、いつも画面の真ん中に保ちます。</p>
       </section>
 
       <section class="group">
         {#if pwaInstall.canInstall}
-          <button class="install" onclick={() => pwaInstall.prompt()}>
-            アプリをインストール
-          </button>
+          <button class="btn" onclick={() => pwaInstall.prompt()}>アプリをインストール</button>
         {/if}
 
         <div class="row">
-          <span class="glabel" id="set-mcp">
-            MCP連携 <span class="tag">（追加予定）</span>
-          </span>
+          <span class="glabel">外部ツール連携（準備中）</span>
           <button
             class="switch"
             role="switch"
-            aria-labelledby="set-mcp"
+            aria-label="外部ツール連携（準備中）"
             aria-checked="false"
             aria-disabled="true"
             disabled
@@ -177,7 +166,7 @@
             <span class="knob"></span>
           </button>
         </div>
-        <span class="caption">外部AIツール連携。公開後に対応予定です。</span>
+        <p class="caption">ほかのツールと組み合わせて使えるようにする予定です。</p>
       </section>
     </div>
   {/if}
@@ -189,36 +178,15 @@
     display: inline-flex;
   }
 
-  .gear {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 2.25rem;
-    height: 2.25rem;
-    border: 1px solid var(--line);
-    border-radius: var(--radius-sm);
-    background: var(--surface);
-    color: var(--ink-soft);
-    transition:
-      background 0.18s ease,
-      border-color 0.18s ease,
-      color 0.18s ease;
-  }
-  .gear:hover {
-    background: var(--surface-sunken);
-    color: var(--ink);
-  }
-  .gear[aria-expanded='true'] {
-    border-color: var(--accent);
-    color: var(--accent-strong);
-  }
-
   .panel {
     position: absolute;
     top: calc(100% + var(--space-2));
     right: 0;
     z-index: 50;
-    width: 16rem;
+    width: 18rem;
+    max-height: calc(100vh - var(--header-h) - var(--space-4));
+    max-height: calc(100svh - var(--header-h) - var(--space-4));
+    overflow-y: auto;
     padding: var(--space-4);
     display: flex;
     flex-direction: column;
@@ -247,119 +215,81 @@
   .group {
     display: flex;
     flex-direction: column;
-    gap: var(--space-2);
+    gap: var(--space-1);
   }
-  .group.row {
-    flex-direction: row;
-    align-items: center;
-    justify-content: space-between;
+  /* The column is already narrower than the shortest setting here, so the slider would do nothing. */
+  @media (max-width: 40rem) {
+    .width {
+      display: none;
+    }
   }
   .glabel {
-    font-size: 0.78rem;
-    font-weight: 600;
-    letter-spacing: 0.04em;
-    color: var(--ink-soft);
     display: flex;
     align-items: baseline;
     justify-content: space-between;
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: var(--ink-soft);
   }
   .val {
-    font-size: 0.74rem;
-    font-weight: 500;
+    font-weight: 400;
     color: var(--ink-muted);
     font-variant-numeric: tabular-nums;
   }
 
-  /* Segmented theme control */
-  .seg {
-    display: flex;
-    gap: 0.25rem;
-    padding: 0.2rem;
-    background: var(--surface-sunken);
-    border-radius: var(--radius-sm);
-  }
-  .seg-btn {
-    flex: 1;
-    padding: var(--space-2) 0;
-    border: none;
-    border-radius: calc(var(--radius-sm) - 2px);
-    background: transparent;
-    color: var(--ink-soft);
-    font-size: 0.8rem;
-    font-weight: 500;
-    transition:
-      background 0.16s ease,
-      color 0.16s ease;
-  }
-  .seg-btn:hover {
-    color: var(--ink);
-  }
-  .seg-btn.active {
-    background: var(--surface);
-    color: var(--accent-strong);
-    box-shadow: var(--shadow-sm);
-  }
-
   input[type='range'] {
     width: 100%;
+    height: var(--btn-h);
+    margin: 0;
     accent-color: var(--accent);
+    cursor: pointer;
   }
 
-  /* Toggle switch */
+  /* Toggle switch: the track is drawn small inside a full-size pressable area. */
   .switch {
     position: relative;
-    width: 2.6rem;
-    height: 1.5rem;
+    isolation: isolate;
+    width: 3rem;
     flex-shrink: 0;
     padding: 0;
-    border: 1px solid var(--line-strong);
+    border: 0;
+    background: none;
+  }
+  .switch::before {
+    content: '';
+    position: absolute;
+    inset: 10px 2px;
+    z-index: -1;
+    border: 1px solid var(--ink-muted);
     border-radius: var(--radius-pill);
     background: var(--surface-sunken);
     transition:
       background 0.18s ease,
       border-color 0.18s ease;
   }
-  .switch[aria-checked='true'] {
-    background: var(--accent);
+  .switch[aria-checked='true']::before {
     border-color: var(--accent);
+    background: var(--accent);
   }
   .knob {
     position: absolute;
     top: 50%;
-    left: 0.18rem;
-    width: 1.05rem;
-    height: 1.05rem;
-    transform: translateY(-50%);
+    left: 6px;
+    width: 1.1rem;
+    height: 1.1rem;
+    translate: 0 -50%;
     border-radius: 50%;
-    background: var(--surface);
-    box-shadow: var(--shadow-sm);
-    transition: left 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+    background: var(--ink-muted);
+    transition:
+      translate 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+      background 0.18s ease;
   }
   .switch[aria-checked='true'] .knob {
-    left: calc(100% - 1.23rem);
+    translate: 1.15rem -50%;
+    background: var(--accent-contrast);
   }
   .switch:disabled {
     opacity: 0.45;
-    cursor: not-allowed;
-  }
-
-  /* App install (PWA) — calm full-width secondary button */
-  .install {
-    width: 100%;
-    padding: var(--space-2) var(--space-3);
-    border: 1px solid var(--line-strong);
-    border-radius: var(--radius-sm);
-    background: var(--surface);
-    color: var(--ink);
-    font-size: 0.82rem;
-    font-weight: 500;
-    transition:
-      background 0.16s ease,
-      border-color 0.16s ease,
-      color 0.16s ease;
-  }
-  .install:hover {
-    background: var(--surface-sunken);
   }
 
   /* Inline row (label + control) inside a column group */
@@ -367,19 +297,12 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: var(--space-2);
   }
 
-  /* MCP placeholder — muted "追加予定" tag + caption */
-  .tag {
-    font-size: 0.7rem;
-    font-weight: 500;
-    letter-spacing: 0;
-    color: var(--ink-muted);
-  }
   .caption {
-    font-size: 0.72rem;
-    font-weight: 400;
-    line-height: 1.4;
+    font-size: 0.8rem;
+    line-height: 1.5;
     color: var(--ink-muted);
   }
 </style>

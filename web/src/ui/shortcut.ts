@@ -5,6 +5,10 @@ const isMac =
   typeof navigator !== 'undefined' &&
   /mac|iphone|ipad|ipod/i.test(navigator.platform || navigator.userAgent)
 
+/** ⌘N / ⌘⇧N reach the page only in the installed app; in a browser tab they open a new window. */
+export const inApp =
+  typeof matchMedia === 'function' && matchMedia('(display-mode: standalone)').matches
+
 /** Modifier label for prose: "⌘" on macOS, "Ctrl" elsewhere. */
 export const MOD = isMac ? '⌘' : 'Ctrl'
 

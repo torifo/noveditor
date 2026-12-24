@@ -40,13 +40,13 @@
   <h2 class="pv-title">{displayTitle}</h2>
 
   {#if novelForeHtml}
-    <div class="pv-note pv-note-fore pv-note-common">
+    <div class="pv-note">
       <p class="pv-note-label">お知らせ</p>
       <div class="pv-note-text">{@html novelForeHtml}</div>
     </div>
   {/if}
   {#if foreHtml}
-    <div class="pv-note pv-note-fore">
+    <div class="pv-note">
       <p class="pv-note-label">お知らせ</p>
       <div class="pv-note-text">{@html foreHtml}</div>
     </div>
@@ -60,13 +60,13 @@
   {/if}
 
   {#if afterHtml}
-    <div class="pv-note pv-note-after">
+    <div class="pv-note">
       <p class="pv-note-label">あとがき</p>
       <div class="pv-note-text">{@html afterHtml}</div>
     </div>
   {/if}
   {#if novelAfterHtml}
-    <div class="pv-note pv-note-after pv-note-common">
+    <div class="pv-note">
       <p class="pv-note-label">あとがき</p>
       <div class="pv-note-text">{@html novelAfterHtml}</div>
     </div>
@@ -76,18 +76,17 @@
 <style>
   .preview {
     flex: 1;
-    min-height: 0;
     width: 100%;
     max-width: calc(var(--reading-measure) + var(--space-6) * 2);
     margin: 0 auto;
-    padding: var(--space-6) var(--space-6) var(--space-6);
+    padding: var(--space-4) var(--space-6) var(--space-6);
     box-sizing: border-box;
-    overflow-y: auto;
+    animation: nv-fade 0.25s ease both;
   }
 
   .pv-title {
     font-family: var(--font-body);
-    font-size: 1.7rem;
+    font-size: clamp(1.4rem, 3vw + 0.8rem, 1.7rem); /* same as the title field */
     font-weight: 500;
     line-height: 1.4;
     color: var(--ink);
@@ -111,7 +110,7 @@
      stays calm across 紙 / セピア / 夜. */
   .pv-note {
     font-family: var(--font-body);
-    font-size: 0.9rem;
+    font-size: 1rem;
     line-height: var(--body-line-height);
     color: var(--ink-soft);
     background: var(--surface-sunken);
@@ -121,14 +120,9 @@
     margin: var(--space-5) 0;
   }
 
-  /* 小説共通の note (全話) は、この話の note より一段だけ控えめに。 */
-  .pv-note-common {
-    opacity: 0.9;
-  }
-
   .pv-note-label {
     font-family: var(--font-body);
-    font-size: 0.7rem;
+    font-size: 0.8rem;
     font-weight: 400;
     letter-spacing: 0.08em;
     color: var(--ink-muted);
@@ -170,7 +164,7 @@
 
   @media (max-width: 720px) {
     .preview {
-      padding: var(--space-4) var(--space-4);
+      padding: var(--space-2) var(--space-4) var(--space-6);
     }
   }
 </style>

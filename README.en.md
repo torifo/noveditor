@@ -34,9 +34,9 @@ cd web && pnpm install && pnpm dev                        # 2) start the web app
 
 ## Core experience
 - **Structure for novels**: a two-level "novel → episode" model manages long works; write in any order.
-- **Never lose it**: storage is on-device (localStorage); repository round-trip and self-repair are covered by Vitest.
+- **Never lose it**: storage is on-device (localStorage). Your text is saved every few seconds as you write and at once when you close the page or switch apps; if saving fails, it stays on screen and you are told. Repository round-trip, self-repair and unsaved-text protection are covered by Vitest.
 - **Offline-complete**: installable as a PWA, launches offline, and never sends your text to a server.
-- **Stay focused**: character/line counts, focus mode, a paper-like reading theme, and a ⌘K command palette with full-text search.
+- **Stay focused**: character/line counts, focus mode, a paper-like reading theme, and a command palette with full-text search (the magnifier in the header, or ⌘K).
 - **Fore / after notes**: per-episode and novel-wide opening (お知らせ) and closing (あとがき) notes, managed separately from the body (auto-hidden when empty).
 - **Markup export**: converts to the markup of Shōsetsuka ni Narō, Kakuyomu, and AlphaPolis for copy / `.txt` export.
 
@@ -56,7 +56,7 @@ Specs: [`specs/`](./specs/) · Roadmap: [`docs/ROADMAP.md`](./docs/ROADMAP.md)
 - **Web**: Svelte 5 + Vite 6 + TypeScript 5 (package manager: pnpm)
 - **PWA**: vite-plugin-pwa (Workbox) auto-generates the manifest and service worker (no hand-written SW; `registerType: 'prompt'` — new versions are surfaced and applied via an "Update" action; app shell precached for offline launch)
 - **Android**: Jetpack Compose + Material 3 (AGP 9.2, Compose BOM; reuses `core/` via its `jvm()` target)
-- **Tests**: Vitest (Web/core repository round-trip, markup export) + JUnit (Android repository)
+- **Tests**: Vitest (Web/core repository round-trip, unsaved-text protection, markup export) + JUnit (Android repository)
 
 ## Development
 

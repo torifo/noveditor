@@ -38,10 +38,12 @@ core の用語（Manuscript / ManuscriptSummary / DocumentStats / ManuscriptRepo
 **As a** 執筆者 **I want to** 書いた原稿が自動で端末に保存され、必要なら手動でも保存できる **So that** ページを閉じても内容が消えず、保存タイミングも自分で確定できる
 
 **Acceptance Criteria:**
-- WHILE ユーザーが本文・タイトルを編集している THE SYSTEM SHALL 一定の無操作時間（debounce）後に原稿を自動で端末内ストレージへ永続化する
+- WHILE ユーザーが本文・タイトルを編集している THE SYSTEM SHALL 一定の無操作時間（debounce）後に原稿を自動で端末内ストレージへ永続化する（手を止めずに書き続けているあいだも、数秒ごとに永続化する）
+- WHEN ページが閉じられる・読み直される・裏に回る THE SYSTEM SHALL 書きかけをその場で永続化する
 - WHEN ユーザーが明示的に保存を実行する THE SYSTEM SHALL その時点の本文・タイトル・更新時刻を即時に永続化する
 - WHEN 原稿が保存される（自動・明示いずれも） THE SYSTEM SHALL 更新時刻 (updatedAt) を保存時点の値へ更新する
-- IF 端末ストレージへの保存に失敗する THEN THE SYSTEM SHALL ユーザーに保存失敗を通知し、編集中の内容を破棄しない
+- IF 端末ストレージへの保存に失敗する THEN THE SYSTEM SHALL ユーザーに保存失敗を通知し、編集中の内容を破棄しない（保存できるまで別の話へ切り替えない）
+- WHEN 別の窓（タブ・インストール版）が同じ原稿を保存する THE SYSTEM SHALL 書きかけが無ければ読み直し、古い内容で上書きしない
 
 ### US-004: 原稿を開き直す
 **As a** 執筆者 **I want to** 保存済みの原稿を後から開く **So that** 続きから執筆を再開できる

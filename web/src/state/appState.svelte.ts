@@ -9,11 +9,25 @@ import type { EpisodeSearchHit, NovelRepository } from '../repository/NovelRepos
 import { runNovelEpisodeMigration } from '../repository/migration'
 import { Debouncer } from './autosave'
 import { createEpisode, createNovel } from './novelFactory'
-import { SAMPLE_NOVEL_ID, isSampleEpisode, isSampleNovel, seedSampleNovel } from './sampleNovel'
+import {
+  SAMPLE_NOVEL_ID,
+  SAMPLE_UPDATED_AT,
+  isSampleEpisode,
+  isSampleNovel,
+  seedSampleNovel,
+} from './sampleNovel'
 
 const AUTOSAVE_DELAY_MS = 800
+/** Even without a pause in typing, save at least this often. */
+const AUTOSAVE_MAX_WAIT_MS = 3000
 
 export type SaveStatus = 'idle' | 'dirty' | 'saving' | 'saved' | 'error'
+
+/** "話「雨の駅」を削除しました", long titles cut; \u200b is the one place it may wrap (see .toast). */
+function deletedMessage(kind: '話' | '小説', title: string, fallback: string): string {
+  const t = title.trim() || fallback
+  return `${kind}「${t.length > 16 ? `${t.slice(0, 16)}…` : t}」を\u200b削除しました`
+}
 
 /** Snapshot kept alive while an undo toast is showing, so deletion can be reversed. */
 type DeletedBackup =
@@ -23,7 +37,7 @@ type DeletedBackup =
 /**
  * App-wide editing state (Svelte 5 runes) for the 小説(Novel) → 話(Episode) hierarchy.
  *
- * Owns the current editing buffer (the active 話's id/title/body/createdAt), the novel list and
+ * Owns the current editing buffer (the active 話's id/title/body), the novel list and
  * the current novel's episode list, autosave, and the single `save` path shared by autosave and
  * the explicit Save button. `updatedAt` is injected here (`Date.now()`) on every save; saving an
  * episode also bumps its parent novel's `updatedAt` so the novel list stays recency-sorted.
@@ -52,12 +66,17 @@ export class AppState {
   // 話ごとのお知らせ（冒頭）／あとがき（末尾）。
   foreNote = $state('')
   afterNote = $state('')
-  private episodeCreatedAt = 0
+  /** The current 話 as it is in storage (its createdAt / updatedAt / title), `null` if none is open. */
+  private stored: Episode | null = null
+  /** `true` while the buffer holds text storage doesn't have — it must not be replaced until saved. */
+  unsaved = $state(false)
 
   saveStatus = $state<SaveStatus>('idle')
+  /** When this window last saved — changes on every save, even one that finds nothing new. */
+  lastSavedAt = $state(0)
   errorMessage = $state<string | null>(null)
 
-  // Undoable delete (novel or episode): a non-blocking toast offers "元に戻す" for ~5s.
+  // Undoable delete (novel or episode): a non-blocking toast offers "元に戻す" for a while (Toast).
   toast = $state<{ message: string } | null>(null)
   private deletedBackup: DeletedBackup | null = null
 
@@ -71,18 +90,18 @@ export class AppState {
     this.focusSignal++
   }
 
-  /** `true` when a novel is open with at least one episode being edited. */
   /** The user's own novels — everything except the built-in 使い方 guide. */
   get userNovels(): NovelSummary[] {
     return this.novels.filter((n) => n.id !== SAMPLE_NOVEL_ID)
   }
 
+  /** `true` when a novel is open with at least one episode being edited. */
   get hasEpisode(): boolean {
     return this.currentEpisodeId !== null
   }
 
   private readonly repo: NovelRepository
-  private readonly autosaver = new Debouncer(AUTOSAVE_DELAY_MS, () => {
+  private readonly autosaver = new Debouncer(AUTOSAVE_DELAY_MS, AUTOSAVE_MAX_WAIT_MS, () => {
     void this.saveNow()
   })
 
@@ -94,11 +113,13 @@ export class AppState {
 
   /** Migrate legacy data, load the list and open the most-recently-updated novel/episode. */
   async init(): Promise<void> {
+    // Migration failure is non-fatal: keep the (possibly empty) novel list and notify at the end
+    // (opening a 話 clears any earlier message).
+    let migrationError: unknown = null
     try {
       await runNovelEpisodeMigration(this.repo)
     } catch (e) {
-      // Migration failure is non-fatal: keep the (possibly empty) novel list and notify.
-      this.fail('既存データの移行に失敗しました。データは保持されています。', e)
+      migrationError = e
     }
     // Seed the built-in 使い方 guide novel once (best-effort; never blocks startup).
     try {
@@ -113,12 +134,19 @@ export class AppState {
     } else {
       this.clearBuffer()
     }
+    if (migrationError !== null) {
+      this.fail(
+        '前の版で書いた原稿を読み込めませんでした。原稿は消えていません。ページを開き直してください。',
+        migrationError,
+      )
+    }
   }
 
   private latestNovel(): NovelSummary | null {
-    // Exclude the built-in guide so it never auto-opens or counts as the user's latest work.
-    const own = this.novels.filter((n) => n.id !== SAMPLE_NOVEL_ID)
-    if (own.length === 0) return null
+    // Exclude the built-in guide so it never auto-opens or counts as the user's latest work —
+    // unless they wrote in it and have nothing else, where hiding it would look like lost text.
+    const own = this.userNovels
+    if (own.length === 0) return this.novels.find((n) => n.updatedAt > SAMPLE_UPDATED_AT) ?? null
     return own.reduce((a, b) => (b.updatedAt > a.updatedAt ? b : a))
   }
 
@@ -127,7 +155,7 @@ export class AppState {
       const list = await this.repo.listNovels()
       this.novels = [...list].sort((a, b) => b.updatedAt - a.updatedAt)
     } catch (e) {
-      this.fail('小説一覧の読み込みに失敗しました', e)
+      this.fail('小説の一覧を読み込めませんでした。ページを開き直してください。', e)
     }
   }
 
@@ -135,26 +163,60 @@ export class AppState {
     try {
       this.episodes = await this.repo.listEpisodes(novelId)
     } catch (e) {
-      this.fail('話一覧の読み込みに失敗しました', e)
+      this.fail('話の一覧を読み込めませんでした。ページを開き直してください。', e)
     }
   }
 
   /** Clear the editing buffer (no novel/episode open). */
   private clearBuffer(): void {
     this.currentNovelId = null
-    this.currentEpisodeId = null
     this.episodes = []
     this.novelTitle = ''
     this.novelSynopsis = ''
     this.novelForeNote = ''
     this.novelAfterNote = ''
+    this.clearEpisode()
+    this.errorMessage = null
+  }
+
+  /** No 話 open (the novel, if any, stays selected). */
+  private clearEpisode(): void {
+    this.currentEpisodeId = null
     this.title = ''
     this.body = ''
     this.foreNote = ''
     this.afterNote = ''
-    this.episodeCreatedAt = 0
+    this.stored = null
+    this.unsaved = false
+    this.saveStatus = 'idle'
+  }
+
+  private applyNovel(novel: Novel): void {
+    this.currentNovelId = novel.id
+    this.novelTitle = novel.title
+    this.novelSynopsis = novel.synopsis
+    this.novelForeNote = novel.foreNote
+    this.novelAfterNote = novel.afterNote
+  }
+
+  private applyEpisode(ep: Episode): void {
+    this.currentNovelId = ep.novelId
+    this.currentEpisodeId = ep.id
+    this.title = ep.title
+    this.body = ep.body
+    this.foreNote = ep.foreNote
+    this.afterNote = ep.afterNote
+    this.stored = ep
+    this.unsaved = false
     this.saveStatus = 'idle'
     this.errorMessage = null
+  }
+
+  /** The current 話 exactly as it is on screen, or `null` when none is open. */
+  private bufferEpisode(now: number): Episode | null {
+    if (this.stored === null) return null
+    const { id, novelId, createdAt } = this.stored
+    return new Episode(id, novelId, this.title, this.body, createdAt, now, this.foreNote, this.afterNote)
   }
 
   // ---- Editing / autosave ----
@@ -162,7 +224,7 @@ export class AppState {
   /** Called by the editor on every title/body edit: marks dirty and schedules autosave. */
   markEdited(): void {
     if (this.currentEpisodeId === null) return
-    this.errorMessage = null
+    this.unsaved = true
     this.saveStatus = 'dirty'
     this.autosaver.schedule()
   }
@@ -171,61 +233,91 @@ export class AppState {
    * The single save path (autosave + explicit Save both call this). Persists the current 話 with
    * `updatedAt = now`, then bumps the parent novel's `updatedAt` (and mirrors the title onto a
    * single-episode novel whose title is still empty, so 単発 novels keep one title).
+   *
+   * The text itself is written synchronously, before the first `await` — that is what lets it
+   * finish while the page is being closed.
    */
   async saveNow(): Promise<void> {
     this.autosaver.cancel()
-    const episodeId = this.currentEpisodeId
-    const novelId = this.currentNovelId
-    if (episodeId === null || novelId === null) return
-    this.saveStatus = 'saving'
     const now = Date.now()
-    const episode = new Episode(
-      episodeId,
-      novelId,
-      this.title,
-      this.body,
-      this.episodeCreatedAt,
-      now,
-      this.foreNote,
-      this.afterNote,
-    )
+    const episode = this.bufferEpisode(now)
+    if (episode === null) return
+    this.saveStatus = 'saving'
     try {
       await this.repo.saveEpisode(episode)
-      await this.touchNovel(novelId, now)
+      const previousTitle = this.stored?.title ?? ''
+      this.stored = episode
+      this.unsaved = false
+      this.lastSavedAt = now
+      await this.touchNovel(episode, previousTitle)
       this.saveStatus = 'saved'
       this.errorMessage = null
       await this.refreshNovels()
-      await this.refreshEpisodes(novelId)
+      await this.refreshEpisodes(episode.novelId)
     } catch (e) {
       // Do NOT discard the editing buffer on failure.
-      this.fail('保存に失敗しました。編集内容は保持されています。', e)
+      this.fail(
+        '保存できませんでした。書いた文はこの画面に残っています。画面を閉じる前に、エクスポートで控えを取ってください。',
+        e,
+      )
     }
   }
 
-  /** Bump a novel's updatedAt; mirror the episode title onto a still-untitled single-話 novel. */
-  private async touchNovel(novelId: string, now: number): Promise<void> {
-    const novel = await this.repo.loadNovel(novelId)
-    if (novel === null) return
-    const single = novel.episodeOrder.length === 1
-    const novelTitle = single && novel.title.trim().length === 0 ? this.title : novel.title
+  /**
+   * Bump the parent novel's updatedAt. On a single-話 novel the title follows the 話's title while
+   * the two were the same (so it isn't stuck at a half-typed title the first autosave picked up).
+   * If the parent lost track of this 話 — deleted in another window — it is linked again, so
+   * whatever was just written stays reachable.
+   */
+  private async touchNovel(episode: Episode, previousTitle: string): Promise<void> {
+    const { novelId, updatedAt } = episode
+    const novel =
+      (await this.repo.loadNovel(novelId)) ??
+      new Novel(novelId, this.novelTitle, this.novelSynopsis, [], updatedAt, updatedAt, this.novelForeNote, this.novelAfterNote)
+    const order = novel.episodeOrder.includes(episode.id)
+      ? novel.episodeOrder
+      : [...novel.episodeOrder, episode.id]
+    const follows = order.length === 1 && (novel.title.trim().length === 0 || novel.title === previousTitle)
     const next = new Novel(
       novel.id,
-      novelTitle,
+      follows ? episode.title : novel.title,
       novel.synopsis,
-      novel.episodeOrder,
+      order,
       novel.createdAt,
-      now,
+      updatedAt,
       novel.foreNote,
       novel.afterNote,
     )
     await this.repo.saveNovel(next)
-    if (novelId === this.currentNovelId) this.novelTitle = novelTitle
+    if (novelId === this.currentNovelId) this.novelTitle = next.title
   }
 
-  /** Flush a pending/dirty buffer through the save path before navigating away. */
-  private async persistPending(): Promise<void> {
-    if (this.currentEpisodeId !== null && (this.saveStatus === 'dirty' || this.autosaver.pending)) {
-      await this.saveNow()
+  /**
+   * Save the buffer if it holds unsaved text. Resolves to `false` when that failed: the caller must
+   * then leave the buffer alone, or the text would be gone.
+   */
+  async persistPending(): Promise<boolean> {
+    if (this.unsaved) await this.saveNow()
+    return !this.unsaved
+  }
+
+  /**
+   * Another window (a tab, or the installed app) shares this storage. Pick up what it saved, so
+   * the older text shown here never overwrites it. Unsaved text here is left alone.
+   */
+  async reloadIfStale(): Promise<void> {
+    if (this.unsaved) return
+    await this.refreshNovels()
+    if (this.currentNovelId === null || this.currentEpisodeId === null) return
+    try {
+      const novel = await this.repo.loadNovel(this.currentNovelId)
+      const episode = await this.repo.loadEpisode(this.currentEpisodeId)
+      if (novel === null || episode === null) return // Deleted there: keep the text on screen.
+      this.applyNovel(novel)
+      this.applyEpisode(episode)
+      await this.refreshEpisodes(novel.id)
+    } catch (e) {
+      this.fail('ほかの窓で書いた文を読み込めませんでした。ページを開き直してください。', e)
     }
   }
 
@@ -233,7 +325,7 @@ export class AppState {
 
   /** Open a novel and its default 話 (most-recently-updated, else first in order). */
   async openNovel(novelId: string): Promise<void> {
-    await this.persistPending()
+    if (!(await this.persistPending())) return
     try {
       const novel = await this.repo.loadNovel(novelId)
       if (novel === null) {
@@ -243,28 +335,18 @@ export class AppState {
         else this.clearBuffer()
         return
       }
-      this.currentNovelId = novel.id
-      this.novelTitle = novel.title
-      this.novelSynopsis = novel.synopsis
-      this.novelForeNote = novel.foreNote
-      this.novelAfterNote = novel.afterNote
+      this.applyNovel(novel)
       await this.refreshEpisodes(novel.id)
       const target = this.defaultEpisodeId()
       if (target) {
         await this.loadEpisodeInto(target)
         this.requestFocus(this.title.trim().length > 0 ? 'body' : 'title')
       } else {
-        // Novel with no episodes — shouldn't normally happen, but stay consistent.
-        this.currentEpisodeId = null
-        this.title = ''
-        this.body = ''
-        this.foreNote = ''
-        this.afterNote = ''
-        this.episodeCreatedAt = 0
-        this.saveStatus = 'idle'
+        // Its last 話 was deleted — the editor offers to add one.
+        this.clearEpisode()
       }
     } catch (e) {
-      this.fail('小説の読み込みに失敗しました', e)
+      this.fail('小説を開けませんでした。もう一度押してください。', e)
     }
   }
 
@@ -277,10 +359,8 @@ export class AppState {
 
   /** Switch to another 話 within the current novel (autosave current first). */
   async openEpisode(episodeId: string): Promise<void> {
-    if (episodeId === this.currentEpisodeId && this.saveStatus !== 'dirty') {
-      return
-    }
-    await this.persistPending()
+    if (episodeId === this.currentEpisodeId && !this.unsaved) return
+    if (!(await this.persistPending())) return
     await this.loadEpisodeInto(episodeId)
     this.requestFocus(this.title.trim().length > 0 ? 'body' : 'title')
   }
@@ -296,27 +376,13 @@ export class AppState {
         if (fallback && fallback !== episodeId) {
           await this.loadEpisodeInto(fallback)
         } else {
-          this.currentEpisodeId = null
-          this.title = ''
-          this.body = ''
-          this.foreNote = ''
-          this.afterNote = ''
-          this.episodeCreatedAt = 0
-          this.saveStatus = 'idle'
+          this.clearEpisode()
         }
         return
       }
-      this.currentNovelId = ep.novelId
-      this.currentEpisodeId = ep.id
-      this.title = ep.title
-      this.body = ep.body
-      this.foreNote = ep.foreNote
-      this.afterNote = ep.afterNote
-      this.episodeCreatedAt = ep.createdAt
-      this.saveStatus = 'idle'
-      this.errorMessage = null
+      this.applyEpisode(ep)
     } catch (e) {
-      this.fail('話の読み込みに失敗しました', e)
+      this.fail('話を開けませんでした。もう一度押してください。', e)
     }
   }
 
@@ -324,7 +390,7 @@ export class AppState {
 
   /** Create a new 小説 with one empty 話, open it, and focus the title. */
   async createNovel(): Promise<void> {
-    await this.persistPending()
+    if (!(await this.persistPending())) return
     try {
       const novel = createNovel()
       const episode = createEpisode(novel.id)
@@ -339,30 +405,27 @@ export class AppState {
       await this.repo.saveEpisode(episode)
       await this.repo.saveNovel(novelWithEpisode)
       await this.refreshNovels()
-      this.currentNovelId = novel.id
-      this.novelTitle = novel.title
-      this.novelSynopsis = novel.synopsis
-      this.novelForeNote = novel.foreNote
-      this.novelAfterNote = novel.afterNote
+      this.applyNovel(novel)
       await this.refreshEpisodes(novel.id)
       await this.loadEpisodeInto(episode.id)
       this.requestFocus('title')
     } catch (e) {
-      this.fail('小説の作成に失敗しました', e)
+      this.fail('新しい小説を作れませんでした。使わない小説や話を消して、もう一度押してください。', e)
     }
   }
 
   /**
-   * Create a new 話 in the current novel (⌘N / ＋新規話) and open it. With no current novel this
-   * falls back to creating a new novel.
+   * Create a new 話 in the current novel (⌘N / ＋新規話) and open it. With no current novel — or
+   * from the built-in guide, which is no place to keep the user's own work — this falls back to
+   * creating a new novel.
    */
   async createEpisode(): Promise<void> {
     const novelId = this.currentNovelId
-    if (novelId === null) {
+    if (novelId === null || isSampleNovel(novelId)) {
       await this.createNovel()
       return
     }
-    await this.persistPending()
+    if (!(await this.persistPending())) return
     try {
       const novel = await this.repo.loadNovel(novelId)
       if (novel === null) {
@@ -387,7 +450,7 @@ export class AppState {
       await this.loadEpisodeInto(episode.id)
       this.requestFocus('title')
     } catch (e) {
-      this.fail('話の作成に失敗しました', e)
+      this.fail('新しい話を作れませんでした。使わない小説や話を消して、もう一度押してください。', e)
     }
   }
 
@@ -419,7 +482,7 @@ export class AppState {
       await this.refreshNovels()
       await this.refreshEpisodes(novelId)
     } catch (e) {
-      this.fail('並べ替えに失敗しました', e)
+      this.fail('並べ替えを保存できませんでした。もう一度お試しください。', e)
     }
   }
 
@@ -452,7 +515,7 @@ export class AppState {
       await this.refreshNovels()
       await this.refreshEpisodes(novelId)
     } catch (e) {
-      this.fail('並べ替えに失敗しました', e)
+      this.fail('並べ替えを保存できませんでした。もう一度お試しください。', e)
     }
   }
 
@@ -500,22 +563,22 @@ export class AppState {
         afterNote: novel?.afterNote ?? '',
       }
     } catch (e) {
-      this.fail('小説情報の読み込みに失敗しました', e)
+      this.fail('小説の情報を読み込めませんでした。ページを開き直してください。', e)
       return { title: '', synopsis: '', foreNote: '', afterNote: '' }
     }
   }
 
-  /** Update the current (or given) novel's title/synopsis/お知らせ/あとがき. */
+  /** Update a novel's title/synopsis/お知らせ/あとがき. `false` when it could not be saved. */
   async updateNovelMeta(
     novelId: string,
     title: string,
     synopsis: string,
     foreNote: string,
     afterNote: string,
-  ): Promise<void> {
+  ): Promise<boolean> {
     try {
       const novel = await this.repo.loadNovel(novelId)
-      if (novel === null) return
+      if (novel === null) return true
       const next = new Novel(
         novel.id,
         title,
@@ -534,8 +597,10 @@ export class AppState {
         this.novelForeNote = foreNote
         this.novelAfterNote = afterNote
       }
+      return true
     } catch (e) {
-      this.fail('小説情報の更新に失敗しました', e)
+      this.fail('小説の情報を保存できませんでした。もう一度「保存」を押してください。', e)
+      return false
     }
   }
 
@@ -551,7 +616,11 @@ export class AppState {
     let backup: Episode | null = null
     let index = -1
     try {
-      backup = await this.repo.loadEpisode(episodeId)
+      // The 話 on screen may be ahead of storage: undo must bring back what was on screen.
+      backup =
+        episodeId === this.currentEpisodeId
+          ? this.bufferEpisode(Date.now())
+          : await this.repo.loadEpisode(episodeId)
       if (backup) novelId = backup.novelId
     } catch {
       backup = null
@@ -567,7 +636,7 @@ export class AppState {
     try {
       await this.repo.deleteEpisode(episodeId)
     } catch (e) {
-      this.fail('削除に失敗しました', e)
+      this.fail('削除できませんでした。もう一度お試しください。', e)
       return
     }
     await this.refreshNovels()
@@ -575,6 +644,7 @@ export class AppState {
 
     if (episodeId === this.currentEpisodeId) {
       this.autosaver.cancel()
+      this.unsaved = false
       const fallback = this.defaultEpisodeId()
       if (fallback) {
         await this.loadEpisodeInto(fallback)
@@ -587,9 +657,9 @@ export class AppState {
     }
     if (backup && novelId) {
       this.deletedBackup = { kind: 'episode', episode: backup, novelId, index: index < 0 ? 0 : index }
-      const t = backup.title.trim().length > 0 ? backup.title : '（無題）'
-      this.toast = { message: `話「${t}」を削除しました` }
+      this.toast = { message: deletedMessage('話', backup.title, '（無題）') }
     }
+    await this.persistPending() // Room was freed: retry a save that had failed.
   }
 
   /** Delete a 小説 and all its 話; if it was current, move to the latest remaining novel. */
@@ -604,7 +674,10 @@ export class AppState {
       novel = await this.repo.loadNovel(novelId)
       if (novel) {
         for (const id of novel.episodeOrder) {
-          const ep = await this.repo.loadEpisode(id)
+          const ep =
+            id === this.currentEpisodeId
+              ? this.bufferEpisode(Date.now())
+              : await this.repo.loadEpisode(id)
           if (ep) episodes.push(ep)
         }
       }
@@ -614,29 +687,28 @@ export class AppState {
     try {
       await this.repo.deleteNovel(novelId)
     } catch (e) {
-      this.fail('削除に失敗しました', e)
+      this.fail('削除できませんでした。もう一度お試しください。', e)
       return
     }
     await this.refreshNovels()
     if (novelId === this.currentNovelId) {
       this.autosaver.cancel()
+      this.unsaved = false
       const latest = this.latestNovel()
       if (latest) await this.openNovel(latest.id)
       else this.clearBuffer()
     }
     if (novel) {
       this.deletedBackup = { kind: 'novel', novel, episodes }
-      const t = novel.title.trim().length > 0 ? novel.title : '（無題の小説）'
-      this.toast = { message: `小説「${t}」を削除しました` }
+      this.toast = { message: deletedMessage('小説', novel.title, '（無題の小説）') }
     }
+    await this.persistPending() // Room was freed: retry a save that had failed.
   }
 
   /** Restore the last deleted novel/episode and re-select it. */
   async undoDelete(): Promise<void> {
     const backup = this.deletedBackup
     if (backup === null) return
-    this.deletedBackup = null
-    this.toast = null
     try {
       if (backup.kind === 'episode') {
         await this.repo.saveEpisode(backup.episode)
@@ -666,8 +738,9 @@ export class AppState {
         await this.refreshNovels()
         await this.openNovel(backup.novel.id)
       }
+      this.dismissToast() // Only now: on failure the snapshot is the last copy, so 元に戻す stays.
     } catch (e) {
-      this.fail('元に戻せませんでした', e)
+      this.fail('元に戻せませんでした。もう一度「元に戻す」を押してください。', e)
     }
   }
 

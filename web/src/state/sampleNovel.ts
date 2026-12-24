@@ -26,8 +26,9 @@ export function isSampleEpisode(episodeId: string): boolean {
 }
 
 // 2020-01-01T00:00:00Z. A fixed past time so the guide sorts as the oldest novel even when it is
-// first seeded for a user whose own novels already exist.
+// first seeded for a user whose own novels already exist. A later updatedAt means the user edited it.
 const TS = 1577836800000
+export const SAMPLE_UPDATED_AT = TS
 
 function buildSample(): { novel: Novel; episodes: Episode[] } {
   const novel = new Novel(
@@ -46,7 +47,7 @@ function buildSample(): { novel: Novel; episodes: Episode[] } {
     SAMPLE_NOVEL_ID,
     '1. まず書いてみる',
     'ようこそ。ここに文章を入力すると、すぐに画面へ反映され、自動で保存されます。\n\n' +
-      '左の一覧で、小説や話（エピソード）を切り替えられます。文字数と行数は、画面下のステータスバーに表示されます。\n\n' +
+      '左の一覧で、小説や話（エピソード）を切り替えられます。文字数と行数は、画面の下の帯に表示されます。\n\n' +
       '上部の「プレビュー」に切り替えると、清書された見た目を確認できます。',
     TS,
     TS,
